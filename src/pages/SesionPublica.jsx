@@ -585,7 +585,8 @@ export default function SesionPublica({ token }) {
             )
           }
 
-          // Ficha compacta: los ejercicios del bloque van en 2 columnas (más en pantallas anchas)
+          // Ficha de ejercicio: en el móvil, uno debajo de otro y a todo el ancho (para que el vídeo se vea
+          // grande sin salir a YouTube); en pantallas anchas, varias columnas
           function renderEjCompacto(e, eIdx) {
             if (e.diagrama) return <div key={e.id} style={{ gridColumn: '1 / -1' }}>{renderTareaCampo(e, eIdx)}</div>
             const yid = e.media_tipo === 'youtube' ? ytId(e.media_url) : null
@@ -595,46 +596,46 @@ export default function SesionPublica({ token }) {
             const prog = progreso[e.id] || { series: [false], hecho: false }
             const locked = sesionFlexibleGuardada || sesionFijaGuardada || clonToken
             const label = `${idx + 1}${getLabelEjercicio(b.metodo, eIdx)}`
-            const caja = { width: '100%', height: 128, borderRadius: 8, overflow: 'hidden', background: '#F3F4F6', position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center' }
+            const caja = { width: '100%', aspectRatio: '16/9', maxHeight: 420, borderRadius: 8, overflow: 'hidden', background: '#F3F4F6', position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center' }
             return (
               <div key={e.id} style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6, padding: '9px 9px 10px', borderRadius: 10, border: `1px solid ${T.line}`, background: prog.hecho ? '#f6fef9' : T.card }}>
                 <div style={{ display: 'flex', alignItems: 'baseline', gap: 5 }}>
-                  <span style={{ fontSize: 10.5, fontWeight: 700, fontFamily: "'JetBrains Mono', monospace", color: bc, flexShrink: 0 }}>{b.metodo === 'emom' ? `M${eIdx + 1}` : label}</span>
-                  <span style={{ fontSize: 12.5, fontWeight: 700, lineHeight: 1.25, color: T.ink, minWidth: 0 }}>{e.nombre}</span>
+                  <span style={{ fontSize: 11.5, fontWeight: 700, fontFamily: "'JetBrains Mono', monospace", color: bc, flexShrink: 0 }}>{b.metodo === 'emom' ? `M${eIdx + 1}` : label}</span>
+                  <span style={{ fontSize: 14, fontWeight: 700, lineHeight: 1.3, color: T.ink, minWidth: 0 }}>{e.nombre}</span>
                 </div>
                 {esVideoArchivo ? (
                   <div style={caja}><video src={e.media_url} controls muted preload="metadata" style={{ maxWidth: '100%', maxHeight: '100%', display: 'block' }} /></div>
                 ) : yid ? (
                   videoActivo[e.id] ? (
-                    <div style={{ ...caja, height: 'auto', aspectRatio: '16/9' }}>
+                    <div style={caja}>
                       <iframe src={`https://www.youtube-nocookie.com/embed/${yid}?autoplay=1`} title={e.nombre} allow="autoplay; fullscreen" allowFullScreen
                         style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', border: 'none' }} />
                     </div>
                   ) : (
                     <div style={{ ...caja, cursor: 'pointer' }} onClick={() => setVideoActivo(v => ({ ...v, [e.id]: true }))}>
                       <img src={`https://img.youtube.com/vi/${yid}/hqdefault.jpg`} alt="" style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', display: 'block' }} />
-                      <div style={{ position: 'absolute', width: 30, height: 30, borderRadius: '50%', background: 'rgba(0,0,0,0.65)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                        <svg width="10" height="10" viewBox="0 0 10 10" fill="white"><polygon points="2,1 9,5 2,9"/></svg>
+                      <div style={{ position: 'absolute', width: 46, height: 46, borderRadius: '50%', background: 'rgba(0,0,0,0.65)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                        <svg width="16" height="16" viewBox="0 0 10 10" fill="white"><polygon points="2,1 9,5 2,9"/></svg>
                       </div>
                     </div>
                   )
                 ) : esImagen ? (
-                  <div style={caja}><img src={e.media_url} alt={e.nombre} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', display: 'block' }} /></div>
+                  <div style={{ ...caja, aspectRatio: 'auto' }}><img src={e.media_url} alt={e.nombre} style={{ maxWidth: '100%', maxHeight: 420, objectFit: 'contain', display: 'block' }} /></div>
                 ) : videoLink ? (
                   <a href={videoLink} target="_blank" rel="noopener noreferrer" style={{ fontSize: 11, fontWeight: 700, color: T.accent, textDecoration: 'none' }}>▶ Ver vídeo</a>
                 ) : null}
-                <FilaPrescripcion e={e} metodo={b.metodo} size={11} />
+                <FilaPrescripcion e={e} metodo={b.metodo} size={12.5} />
                 {interactiva && parseInt(e.series) > 0 && (
                   <div style={{ display: 'flex', gap: 3, flexWrap: 'wrap' }}>
                     {prog.series.map((hecha, sIdx) => (
                       <div key={sIdx} onClick={locked ? undefined : () => toggleSerie(e.id, sIdx)}
-                        style={{ width: 20, height: 20, borderRadius: 5, border: `1.5px solid ${hecha ? '#16a34a' : `${bc}44`}`, background: hecha ? '#16a34a' : 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: locked ? 'default' : 'pointer', fontSize: 9, fontWeight: 700, fontFamily: "'JetBrains Mono', monospace", color: hecha ? '#fff' : T.ink3 }}>
+                        style={{ width: 28, height: 28, borderRadius: 6, border: `1.5px solid ${hecha ? '#16a34a' : `${bc}44`}`, background: hecha ? '#16a34a' : 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: locked ? 'default' : 'pointer', fontSize: 11, fontWeight: 700, fontFamily: "'JetBrains Mono', monospace", color: hecha ? '#fff' : T.ink3 }}>
                         {hecha ? '✓' : sIdx + 1}
                       </div>
                     ))}
                   </div>
                 )}
-                {e.notas && <div style={{ fontSize: 10.5, color: T.ink2, lineHeight: 1.4 }}>{e.notas}</div>}
+                {e.notas && <div style={{ fontSize: 12.5, color: T.ink2, lineHeight: 1.45 }}>{e.notas}</div>}
               </div>
             )
           }
@@ -832,13 +833,13 @@ export default function SesionPublica({ token }) {
                   )
                 )}
 
-                {/* Exercises: tareas de campo a lo ancho; el resto, fichas en 2 columnas */}
+                {/* Exercises: tareas de campo a lo ancho; el resto, una ficha por ejercicio (una columna en el móvil) */}
                 {esCampo ? (
                   <div>
                     {ejsBloque.map((e, eIdx) => renderEj(e, eIdx, ejsBloque.length))}
                   </div>
                 ) : ejsBloque.length > 0 && (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(155px, 1fr))', gap: 8, padding: '10px 10px 12px' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 340px), 1fr))', gap: 10, padding: '10px 10px 12px' }}>
                     {ejsBloque.map((e, eIdx) => renderEjCompacto(e, eIdx))}
                   </div>
                 )}
