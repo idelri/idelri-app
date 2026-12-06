@@ -455,32 +455,37 @@ export default function TimelinePlan({
   }, [sesiones, fbMap, comManuales])
   const comDia = d => (comPorDia.get(k(d)) || []).filter(c => !filtroCom || c.tipo === filtroCom)
 
-  // ── Bienestar antes de entrenar (del feedback): sueño 1–5 y recuperación 0–10 ──
+  // ── Wellness antes de entrenar (del feedback): sueño 1–5 y recuperación 0–10 ──
   const BIEN = {
-    sueno: { label: 'Sueño', corto: 'Sueño', max: 5, min: 1, color: '#6d5bd0', de: d => d?.sueno?.value },
-    tqr:   { label: 'Recuperación', corto: 'Recup.', max: 10, min: 0, color: '#0e8f8f', de: d => d?.tqr?.value },
+    sueno: { label: 'Sueño', corto: 'Sueño', max: 5, min: 1, ticks: [1, 2, 3, 4, 5], color: '#6d5bd0', de: d => d?.sueno?.value },
+    tqr:   { label: 'Recuperación', corto: 'Recup.', max: 10, min: 0, ticks: [0, 2, 4, 6, 8, 10], color: '#0e8f8f', de: d => d?.tqr?.value },
   }
-  const leerLS = (c, d) => { try { return localStorage.getItem(c) || d } catch { return d } }
-  const [bienVar, setBienVar] = useState(() => leerLS('tlBienVar', 'tqr'))
+  const leerLS = (c, d) => { try { return localStorage.getItem(c) ?? d } catch { return d } }
+  const guardarLS = (c, v) => { try { localStorage.setItem(c, v) } catch {} }
+  const [bienVars, setBienVars] = useState(() => { const v = String(leerLS('tlBienVars', 'sueno,tqr')).split(',').filter(x => BIEN[x]); return v.length ? v : ['sueno', 'tqr'] })
   const [bienTipo, setBienTipo] = useState(() => leerLS('tlBienTipo', 'linea'))
-  const cambiarBien = (c, v, set) => { set(v); try { localStorage.setItem(c, v) } catch {} }
+  const [bienM7, setBienM7] = useState(() => leerLS('tlBienM7', '1') === '1')
+  const toggleBienVar = v => setBienVars(vs => { const n = vs.includes(v) ? (vs.length > 1 ? vs.filter(x => x !== v) : vs) : ['sueno', 'tqr'].filter(x => x === v || vs.includes(x)); guardarLS('tlBienVars', n.join(',')); return n })
   const bienPorDia = useMemo(() => {
     const m = new Map()
     ;(sesiones || []).filter(s => s.fecha && fbMap.has(s.id)).forEach(s => {
       const d = fbMap.get(s.id)?.data
       const kk = String(s.fecha).slice(0, 10)
-      Object.entries(BIEN).forEach(([key, cfg]) => {
-        const v = Number(cfg.de(d))
-        if (cfg.de(d) == null || cfg.de(d) === '' || Number.isNaN(v)) return
+      ;['sueno', 'tqr'].forEach(key => {
+        const raw = key === 'sueno' ? d?.sueno?.value : d?.tqr?.value
+        const v = Number(raw)
+        if (raw == null || raw === '' || Number.isNaN(v)) return
         if (!m.has(kk)) m.set(kk, {})
         const o = m.get(kk); (o[key] = o[key] || []).push(v)
       })
     })
     return m
-   }, [sesiones, fbMap])
+  }, [sesiones, fbMap])
   const media = a => a && a.length ? a.reduce((x, y) => x + y, 0) / a.length : null
-  const bienDia = d => media(bienPorDia.get(k(d))?.[bienVar])
-  const bienSemana = l => media(Array.from({ length: 7 }, (_, i) => bienPorDia.get(k(addDays(l, i)))?.[bienVar] || []).flat())
+  const bienDia = (d, v) => media(bienPorDia.get(k(d))?.[v])
+  // media móvil de 7 días: todos los registros del día y los 6 anteriores
+  const bienM7Dia = (d, v) => media(Array.from({ length: 7 }, (_, i) => bienPorDia.get(k(addDays(d, -i)))?.[v] || []).flat())
+  const bienSemana = (l, v) => media(Array.from({ length: 7 }, (_, i) => bienPorDia.get(k(addDays(l, i)))?.[v] || []).flat())
   const listaTiposCom = Object.entries(TIPOS_COM).map(([v, x]) => [v, `${x.icono} ${x.label}`, x.color])
   async function guardarComManual(fecha, texto, etiqueta, fila) {
     texto = (texto || '').trim()
@@ -1618,75 +1623,123 @@ export default function TimelinePlan({
       <BarraEstirar clave={clave} W={W} />
     </>)
   }
-  function SelectorBien() {
-    const b = (activo, onClick, txt, title) => (
+  // (declaraciones de función: esta parte va después del return y solo se «elevan» las funciones)
+  function fmtBien(v) { return (Math.round(v * 10) / 10).toString().replace('.', ',') }
+  function yBien(v, cfg, alto) { return 9 + (alto - 18) * (1 - (v - cfg.min) / (cfg.max - cfg.min)) }
+  // Etiqueta propia: título, selectores y los ejes (sueño a la izquierda, recuperación a la derecha)
+  function EtiquetaBien({ alto, macro }) {
+    const btn = (activo, onClick, txt, title, color = GRUPOS.not.color) => (
       <button onClick={e => { e.stopPropagation(); onClick() }} title={title}
-        style={{ border: `1px solid ${activo ? BIEN[bienVar].color : 'var(--border)'}`, background: activo ? BIEN[bienVar].color + '1f' : '#fff', color: activo ? BIEN[bienVar].color : 'var(--text3)', borderRadius: 5, padding: '0 5px', fontSize: 10, fontWeight: 600, lineHeight: '16px', cursor: 'pointer', fontFamily: 'inherit' }}>{txt}</button>
+        style={{ border: `1px solid ${activo ? color : 'var(--border)'}`, background: activo ? color + '1f' : '#fff', color: activo ? color : 'var(--text3)', borderRadius: 5, padding: '0 4px', fontSize: 9.5, fontWeight: 600, lineHeight: '15px', cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap' }}>{txt}</button>
     )
+    const ejes = ['sueno', 'tqr'].filter(v => bienVars.includes(v))
     return (
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 3, marginTop: 1 }}>
-        {Object.entries(BIEN).map(([v, x]) => <span key={v}>{b(bienVar === v, () => cambiarBien('tlBienVar', v, setBienVar), x.corto, `Ver ${x.label.toLowerCase()} (${x.min}–${x.max})`)}</span>)}
-        {b(bienTipo === 'linea', () => cambiarBien('tlBienTipo', 'linea', setBienTipo), '〰', 'En línea')}
-        {b(bienTipo === 'barras', () => cambiarBien('tlBienTipo', 'barras', setBienTipo), '▮', 'En barras')}
+      <div style={{ width: LABEL_W, minWidth: LABEL_W, height: alto, display: 'flex', alignItems: 'stretch', position: 'sticky', left: 0, zIndex: 5, background: 'var(--surface)' }}>
+        <div style={{ width: 4, background: GRUPOS.not.color, borderRadius: 2, margin: '3px 0' }} />
+        <div style={{ flex: 1, margin: '4px 3px 4px 8px', borderRadius: 9, background: GRUPOS.not.bg, display: 'flex', flexDirection: 'column', justifyContent: 'center', padding: '4px 6px', gap: 3, minWidth: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11.5, fontWeight: 700, color: 'var(--text)' }}><span style={{ fontSize: 12 }}>🌙</span>Wellness</div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 2 }}>
+            {['sueno', 'tqr'].map(v => <span key={v}>{btn(bienVars.includes(v), () => toggleBienVar(v), (bienVars.includes(v) ? '● ' : '○ ') + BIEN[v].corto, `${bienVars.includes(v) ? 'Ocultar' : 'Ver'} ${BIEN[v].label.toLowerCase()} (${BIEN[v].min}–${BIEN[v].max})`, BIEN[v].color)}</span>)}
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 2 }}>
+            {btn(bienTipo === 'linea', () => { setBienTipo('linea'); guardarLS('tlBienTipo', 'linea') }, '〰', 'En línea')}
+            {btn(bienTipo === 'barras', () => { setBienTipo('barras'); guardarLS('tlBienTipo', 'barras') }, '▮', 'En barras')}
+            {!macro && btn(bienM7, () => { setBienM7(!bienM7); guardarLS('tlBienM7', bienM7 ? '0' : '1') }, 'Media 7 d', bienM7 ? 'Quitar la media móvil de 7 días' : 'Ver la media móvil de 7 días')}
+          </div>
+        </div>
+        {ejes.map(v => (
+          <div key={v} style={{ width: 15, position: 'relative', flexShrink: 0 }} title={`Escala de ${BIEN[v].label.toLowerCase()}: ${BIEN[v].min}–${BIEN[v].max}`}>
+            {BIEN[v].ticks.map(t => (
+              <span key={t} style={{ position: 'absolute', right: 2, top: yBien(t, BIEN[v], alto) - 6, fontSize: 8.5, lineHeight: '12px', fontWeight: 600, color: BIEN[v].color, fontFamily: 'var(--mono)' }}>{t}</span>
+            ))}
+          </div>
+        ))}
       </div>
     )
   }
-  // puntos: [{ x, v, ancho, title }] → gráfico de línea o de barras en la escala de la variable
-  function GraficoBien({ puntos, W, alto }) {
-    const cfg = BIEN[bienVar], top = 10, bajo = alto - 16
-    const y = v => top + (bajo - top) * (1 - (v - cfg.min) / (cfg.max - cfg.min))
-    const fmt = v => (Math.round(v * 10) / 10).toString().replace('.', ',')
-    const conDato = puntos.filter(p => p.v != null)
-    const segs = []; let cur = []
-    puntos.forEach(p => { if (p.v != null) cur.push(p); else if (cur.length && p.corta) { segs.push(cur); cur = [] } }); if (cur.length) segs.push(cur)
-    const ref = cfg.max === 5 ? [3] : [5]
+  // cols: [{ x, ancho, etiqueta, valores: { sueno, tqr }, m7: { sueno, tqr } }]
+  function GraficoBien({ cols, W, alto, bandas }) {
+    const [hover, setHover] = useState(null)
+    const vars = ['sueno', 'tqr'].filter(v => bienVars.includes(v))
+    const conM7 = bienM7 && cols.some(c => c.m7)
+    const y = (v, key) => yBien(v, BIEN[key], alto)
+    const hay = cols.some(c => vars.some(v => c.valores[v] != null))
+    const mover = e => {
+      const r = e.currentTarget.getBoundingClientRect(), x = e.clientX - r.left
+      let best = null, dist = Infinity
+      cols.forEach((c, i) => { const dd = Math.abs(c.x - x); if (dd < dist && dd <= c.ancho / 2 + 1) { dist = dd; best = i } })
+      setHover(best)
+    }
+    const h = hover != null ? cols[hover] : null
+    const lineas = h ? vars.map(v => {
+      const val = h.valores[v], mm = h.m7?.[v]
+      if (val == null && (!conM7 || mm == null)) return null
+      return { v, txt: `${BIEN[v].label}: ${val != null ? `${fmtBien(val)}/${BIEN[v].max}` : '—'}${conM7 && mm != null ? ` · media 7 d ${fmtBien(mm)}` : ''}` }
+    }).filter(Boolean) : []
     return (
-      <svg width={W} height={alto} style={{ display: 'block' }}>
-        {ref.map(r => <line key={r} x1={0} x2={W} y1={y(r)} y2={y(r)} stroke={cfg.color} strokeOpacity={.18} strokeDasharray="3 4" />)}
-        {bienTipo === 'barras'
-          ? conDato.map((p, i) => {
-              const w = Math.max(4, Math.min(18, p.ancho * .55))
-              return <g key={i}><title>{p.title}</title><rect x={p.x - w / 2} y={y(p.v)} width={w} height={Math.max(1.5, bajo - y(p.v))} rx={2} fill={cfg.color} opacity={.75} /></g>
-            })
-          : <>
-              {segs.map((sg, i) => sg.length > 1 && <polyline key={i} points={sg.map(p => `${p.x},${y(p.v)}`).join(' ')} fill="none" stroke={cfg.color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />)}
-              {conDato.map((p, i) => <g key={i}><title>{p.title}</title><circle cx={p.x} cy={y(p.v)} r={3} fill="#fff" stroke={cfg.color} strokeWidth={1.6} /></g>)}
-            </>}
-        {conDato.map((p, i) => p.ancho >= 30 && <text key={'t' + i} x={p.x} y={alto - 3} textAnchor="middle" fontSize={9} fontWeight={600} fill={cfg.color} fontFamily="var(--mono)">{fmt(p.v)}</text>)}
-        {!conDato.length && <text x={8} y={alto / 2 + 3} fontSize={10.5} fill="var(--text3)">Sin cuestionarios de {cfg.label.toLowerCase()} en estas fechas.</text>}
-      </svg>
+      <div style={{ position: 'relative', width: W, height: alto }} onMouseMove={mover} onMouseLeave={() => setHover(null)}>
+        <svg width={W} height={alto} style={{ display: 'block' }}>
+          {bandas}
+          {/* rejilla con la escala de la primera variable visible */}
+          {BIEN[vars[0]].ticks.map(t => <line key={t} x1={0} x2={W} y1={y(t, vars[0])} y2={y(t, vars[0])} stroke="#94a3b8" strokeOpacity={t === BIEN[vars[0]].ticks[Math.floor(BIEN[vars[0]].ticks.length / 2)] ? .35 : .15} strokeDasharray="2 4" />)}
+          {h && <line x1={h.x} x2={h.x} y1={2} y2={alto - 2} stroke="#64748b" strokeOpacity={.35} />}
+          {vars.map((v, vi) => {
+            const cfg = BIEN[v]
+            const pts = cols.filter(c => c.valores[v] != null)
+            const ptsM = conM7 ? cols.filter(c => c.m7?.[v] != null) : []
+            const linea = (ps, campo, ancho, op) => ps.length > 1 && <polyline points={ps.map(c => `${c.x},${y(c[campo][v], v)}`).join(' ')} fill="none" stroke={cfg.color} strokeWidth={ancho} strokeOpacity={op} strokeLinejoin="round" strokeLinecap="round" />
+            return (
+              <g key={v}>
+                {bienTipo === 'barras'
+                  ? pts.map((c, i) => {
+                      const w = Math.max(3, Math.min(12, c.ancho * .28)), off = vars.length > 1 ? (vi ? w / 2 + .5 : -w / 2 - .5) : 0
+                      return <rect key={i} x={c.x + off - w / 2} y={y(c.valores[v], v)} width={w} height={Math.max(1.5, alto - 9 - y(c.valores[v], v))} rx={1.5} fill={cfg.color} opacity={conM7 ? .45 : .75} />
+                    })
+                  : <>
+                      {!conM7 && linea(pts, 'valores', 2, 1)}
+                      {pts.map((c, i) => <circle key={i} cx={c.x} cy={y(c.valores[v], v)} r={conM7 ? 2.2 : 3} fill={conM7 ? cfg.color : '#fff'} fillOpacity={conM7 ? .35 : 1} stroke={cfg.color} strokeOpacity={conM7 ? .5 : 1} strokeWidth={1.5} />)}
+                    </>}
+                {conM7 && linea(ptsM, 'm7', 2.2, 1)}
+                {h && h.valores[v] != null && <circle cx={h.x} cy={y(h.valores[v], v)} r={4.5} fill={cfg.color} />}
+                {h && conM7 && h.m7?.[v] != null && <circle cx={h.x} cy={y(h.m7[v], v)} r={3.5} fill="#fff" stroke={cfg.color} strokeWidth={2} />}
+              </g>
+            )
+          })}
+          {!hay && <text x={8} y={alto / 2 + 3} fontSize={10.5} fill="var(--text3)">Sin cuestionarios en estas fechas.</text>}
+        </svg>
+        {h && lineas.length > 0 && (
+          <div style={{ position: 'absolute', top: 2, left: Math.min(Math.max(0, h.x + 10), W - 190), width: 180, pointerEvents: 'none', background: 'rgba(255,255,255,.97)', border: '1px solid var(--border)', borderRadius: 7, boxShadow: '0 4px 14px rgba(0,0,0,.12)', padding: '4px 7px', fontSize: 10.5, lineHeight: 1.4, zIndex: 3 }}>
+            <div style={{ fontWeight: 700, color: 'var(--text)', textTransform: 'capitalize' }}>{h.etiqueta}</div>
+            {lineas.map(l => <div key={l.v} style={{ color: BIEN[l.v].color, fontWeight: 600 }}>{l.txt}</div>)}
+          </div>
+        )}
+      </div>
     )
   }
   function FilaBienestar({ lunesList, WS, GAP, COL, W, micro }) {
-    const alto = (micro ? 84 : 66) + ex('bien')
-    const cfg = BIEN[bienVar]
-    const puntos = lunesList.flatMap((l, wi) => Array.from({ length: 7 }, (_, i) => {
-      const d = addDays(l, i), v = bienDia(d)
-      return { x: wi * (WS + GAP) + i * COL + COL / 2, v, ancho: COL, corta: false, title: v == null ? '' : `${format(d, 'EEE d MMM', { locale: es })} · ${cfg.label}: ${(Math.round(v * 10) / 10).toString().replace('.', ',')} / ${cfg.max}` }
+    const alto = (micro ? 120 : 104) + ex('bien')
+    const cols = lunesList.flatMap((l, wi) => Array.from({ length: 7 }, (_, i) => {
+      const d = addDays(l, i)
+      return { x: wi * (WS + GAP) + i * COL + COL / 2, ancho: COL, etiqueta: format(d, "EEEE d MMM", { locale: es }),
+        valores: { sueno: bienDia(d, 'sueno'), tqr: bienDia(d, 'tqr') }, m7: { sueno: bienM7Dia(d, 'sueno'), tqr: bienM7Dia(d, 'tqr') } }
     }))
+    const bandas = lunesList.map((l, wi) => <rect key={k(l)} x={wi * (WS + GAP)} y={0} width={WS} height={alto} rx={8} fill={GRUPOS.not.color} fillOpacity={.05} />)
     return (<>
       <div style={{ display: 'flex', marginTop: 6 }}>
-        <Etiqueta g="not" texto="Cómo llega a entrenar" icono="🌙" alto={alto} sub={`${cfg.label} (${cfg.min}–${cfg.max}) · del feedback`} extra={<SelectorBien />} />
-        <div style={{ position: 'relative', width: W, height: alto }}>
-          <div style={{ position: 'absolute', inset: 0, display: 'flex', gap: GAP }}>
-            {lunesList.map(l => <div key={k(l)} style={{ width: WS, background: cfg.color + '0d', borderRadius: 8 }} />)}
-          </div>
-          <div style={{ position: 'absolute', inset: 0 }}><GraficoBien puntos={puntos} W={W} alto={alto} /></div>
-        </div>
+        <EtiquetaBien alto={alto} />
+        <GraficoBien cols={cols} W={W} alto={alto} bandas={bandas} />
       </div>
       <BarraEstirar clave="bien" W={W} />
     </>)
   }
   function FilaBienestarMacro({ semanasCols, COL, W }) {
-    const cfg = BIEN[bienVar], alto = 56
-    const puntos = semanasCols.map((l, i) => {
-      const v = bienSemana(l)
-      return { x: i * COL + COL / 2, v, ancho: COL, corta: false, title: v == null ? '' : `Semana del ${format(l, 'd MMM', { locale: es })} · ${cfg.label} media: ${(Math.round(v * 10) / 10).toString().replace('.', ',')} / ${cfg.max}` }
-    })
+    const alto = 92
+    const cols = semanasCols.map((l, i) => ({ x: i * COL + COL / 2, ancho: COL, etiqueta: `Semana del ${format(l, 'd MMM', { locale: es })} (media)`,
+      valores: { sueno: bienSemana(l, 'sueno'), tqr: bienSemana(l, 'tqr') } }))
     return (
       <div style={{ display: 'flex', marginTop: 6 }}>
-        <Etiqueta g="not" texto="Cómo llega a entrenar" icono="🌙" alto={alto} extra={<SelectorBien />} />
-        <div style={{ width: W, height: alto, background: cfg.color + '0d', borderRadius: 8 }}><GraficoBien puntos={puntos} W={W} alto={alto} /></div>
+        <EtiquetaBien alto={alto} macro />
+        <div style={{ background: GRUPOS.not.color + '0d', borderRadius: 8 }}><GraficoBien cols={cols} W={W} alto={alto} /></div>
       </div>
     )
   }
