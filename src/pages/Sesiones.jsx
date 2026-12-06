@@ -63,7 +63,8 @@ const VARS_DEFAULT_METODO = {
   emom:        ['Duración'],
   amrap:       ['Duración'],
 }
-const EMPTY_SESION = { titulo: '', fecha: '', objetivo: '', notas_entrenador: '', duracion_min: '', sinFecha: false, tipo_sesion: 'programada', estado: 'pendiente', tipo_editor: 'fuerza', con_feedback: true, icono: '', modalidad: 'autonoma', lugar: '', lista: false, publicada: true }
+// Título por defecto: así se puede crear una sesión con solo pulsar Enter
+const EMPTY_SESION = { titulo: 'Sesión de entrenamiento', fecha: '', objetivo: '', notas_entrenador: '', duracion_min: '', sinFecha: false, tipo_sesion: 'programada', estado: 'pendiente', tipo_editor: 'fuerza', con_feedback: true, icono: '', modalidad: 'autonoma', lugar: '', lista: false, publicada: true }
 function ytId(url) {
   if (!url) return null
   const m = url.match(/(?:youtube\.com\/.*v=|youtu\.be\/|youtube\.com\/shorts\/)([a-zA-Z0-9_-]{11})/)
@@ -2016,7 +2017,7 @@ async function guardarSesion() {
               <label className="form-label">Icono de sesión</label>
               <EmojiPicker value={formSesion.icono || ''} onChange={v => setFormSesion(f => ({ ...f, icono: v }))} />
             </div>
-            <div className="form-group"><label className="form-label">Título *</label><input className="form-input" value={formSesion.titulo} onChange={e => setFormSesion(f => ({ ...f, titulo: e.target.value }))} placeholder="Ej: Sesión 5 - Fuerza general" autoFocus /></div>
+            <div className="form-group"><label className="form-label">Título *</label><input className="form-input" value={formSesion.titulo} onChange={e => setFormSesion(f => ({ ...f, titulo: e.target.value }))} placeholder="Sesión de entrenamiento" autoFocus onFocus={e => e.target.select()} onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); guardarSesion() } }} /></div>
             <div className="form-group">
               <label className="form-label">Fecha{formSesion.sinFecha ? '' : ' *'}</label>
               {formSesion.sinFecha
