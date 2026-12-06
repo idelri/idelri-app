@@ -454,6 +454,33 @@ export default function TimelinePlan({
     return m
   }, [sesiones, fbMap, comManuales])
   const comDia = d => (comPorDia.get(k(d)) || []).filter(c => !filtroCom || c.tipo === filtroCom)
+
+  // ── Bienestar antes de entrenar (del feedback): sueño 1–5 y recuperación 0–10 ──
+  const BIEN = {
+    sueno: { label: 'Sueño', corto: 'Sueño', max: 5, min: 1, color: '#6d5bd0', de: d => d?.sueno?.value },
+    tqr:   { label: 'Recuperación', corto: 'Recup.', max: 10, min: 0, color: '#0e8f8f', de: d => d?.tqr?.value },
+  }
+  const leerLS = (c, d) => { try { return localStorage.getItem(c) || d } catch { return d } }
+  const [bienVar, setBienVar] = useState(() => leerLS('tlBienVar', 'tqr'))
+  const [bienTipo, setBienTipo] = useState(() => leerLS('tlBienTipo', 'linea'))
+  const cambiarBien = (c, v, set) => { set(v); try { localStorage.setItem(c, v) } catch {} }
+  const bienPorDia = useMemo(() => {
+    const m = new Map()
+    ;(sesiones || []).filter(s => s.fecha && fbMap.has(s.id)).forEach(s => {
+      const d = fbMap.get(s.id)?.data
+      const kk = String(s.fecha).slice(0, 10)
+      Object.entries(BIEN).forEach(([key, cfg]) => {
+        const v = Number(cfg.de(d))
+        if (cfg.de(d) == null || cfg.de(d) === '' || Number.isNaN(v)) return
+        if (!m.has(kk)) m.set(kk, {})
+        const o = m.get(kk); (o[key] = o[key] || []).push(v)
+      })
+    })
+    return m
+   }, [sesiones, fbMap])
+  const media = a => a && a.length ? a.reduce((x, y) => x + y, 0) / a.length : null
+  const bienDia = d => media(bienPorDia.get(k(d))?.[bienVar])
+  const bienSemana = l => media(Array.from({ length: 7 }, (_, i) => bienPorDia.get(k(addDays(l, i)))?.[bienVar] || []).flat())
   const listaTiposCom = Object.entries(TIPOS_COM).map(([v, x]) => [v, `${x.icono} ${x.label}`, x.color])
   async function guardarComManual(fecha, texto, etiqueta, fila) {
     texto = (texto || '').trim()
@@ -1412,6 +1439,7 @@ export default function TimelinePlan({
               </div>
             </div>
           )}
+          {grupos.not && <FilaBienestarMacro semanasCols={semanasCols} COL={COL} W={W} />}
           {grupos.not && <FilaComentariosMacro semanasCols={semanasCols} COL={COL} W={W} />}
           {grupos.not && ['cliente', 'entrenadora'].map(vis => <FilaNotasMacro key={vis} vis={vis} semanasCols={semanasCols} COL={COL} W={W} />)}
         </div>
@@ -1589,6 +1617,78 @@ export default function TimelinePlan({
       </div>
       <BarraEstirar clave={clave} W={W} />
     </>)
+  }
+  function SelectorBien() {
+    const b = (activo, onClick, txt, title) => (
+      <button onClick={e => { e.stopPropagation(); onClick() }} title={title}
+        style={{ border: `1px solid ${activo ? BIEN[bienVar].color : 'var(--border)'}`, background: activo ? BIEN[bienVar].color + '1f' : '#fff', color: activo ? BIEN[bienVar].color : 'var(--text3)', borderRadius: 5, padding: '0 5px', fontSize: 10, fontWeight: 600, lineHeight: '16px', cursor: 'pointer', fontFamily: 'inherit' }}>{txt}</button>
+    )
+    return (
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 3, marginTop: 1 }}>
+        {Object.entries(BIEN).map(([v, x]) => <span key={v}>{b(bienVar === v, () => cambiarBien('tlBienVar', v, setBienVar), x.corto, `Ver ${x.label.toLowerCase()} (${x.min}–${x.max})`)}</span>)}
+        {b(bienTipo === 'linea', () => cambiarBien('tlBienTipo', 'linea', setBienTipo), '〰', 'En línea')}
+        {b(bienTipo === 'barras', () => cambiarBien('tlBienTipo', 'barras', setBienTipo), '▮', 'En barras')}
+      </div>
+    )
+  }
+  // puntos: [{ x, v, ancho, title }] → gráfico de línea o de barras en la escala de la variable
+  function GraficoBien({ puntos, W, alto }) {
+    const cfg = BIEN[bienVar], top = 10, bajo = alto - 16
+    const y = v => top + (bajo - top) * (1 - (v - cfg.min) / (cfg.max - cfg.min))
+    const fmt = v => (Math.round(v * 10) / 10).toString().replace('.', ',')
+    const conDato = puntos.filter(p => p.v != null)
+    const segs = []; let cur = []
+    puntos.forEach(p => { if (p.v != null) cur.push(p); else if (cur.length && p.corta) { segs.push(cur); cur = [] } }); if (cur.length) segs.push(cur)
+    const ref = cfg.max === 5 ? [3] : [5]
+    return (
+      <svg width={W} height={alto} style={{ display: 'block' }}>
+        {ref.map(r => <line key={r} x1={0} x2={W} y1={y(r)} y2={y(r)} stroke={cfg.color} strokeOpacity={.18} strokeDasharray="3 4" />)}
+        {bienTipo === 'barras'
+          ? conDato.map((p, i) => {
+              const w = Math.max(4, Math.min(18, p.ancho * .55))
+              return <g key={i}><title>{p.title}</title><rect x={p.x - w / 2} y={y(p.v)} width={w} height={Math.max(1.5, bajo - y(p.v))} rx={2} fill={cfg.color} opacity={.75} /></g>
+            })
+          : <>
+              {segs.map((sg, i) => sg.length > 1 && <polyline key={i} points={sg.map(p => `${p.x},${y(p.v)}`).join(' ')} fill="none" stroke={cfg.color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />)}
+              {conDato.map((p, i) => <g key={i}><title>{p.title}</title><circle cx={p.x} cy={y(p.v)} r={3} fill="#fff" stroke={cfg.color} strokeWidth={1.6} /></g>)}
+            </>}
+        {conDato.map((p, i) => p.ancho >= 30 && <text key={'t' + i} x={p.x} y={alto - 3} textAnchor="middle" fontSize={9} fontWeight={600} fill={cfg.color} fontFamily="var(--mono)">{fmt(p.v)}</text>)}
+        {!conDato.length && <text x={8} y={alto / 2 + 3} fontSize={10.5} fill="var(--text3)">Sin cuestionarios de {cfg.label.toLowerCase()} en estas fechas.</text>}
+      </svg>
+    )
+  }
+  function FilaBienestar({ lunesList, WS, GAP, COL, W, micro }) {
+    const alto = (micro ? 84 : 66) + ex('bien')
+    const cfg = BIEN[bienVar]
+    const puntos = lunesList.flatMap((l, wi) => Array.from({ length: 7 }, (_, i) => {
+      const d = addDays(l, i), v = bienDia(d)
+      return { x: wi * (WS + GAP) + i * COL + COL / 2, v, ancho: COL, corta: false, title: v == null ? '' : `${format(d, 'EEE d MMM', { locale: es })} · ${cfg.label}: ${(Math.round(v * 10) / 10).toString().replace('.', ',')} / ${cfg.max}` }
+    }))
+    return (<>
+      <div style={{ display: 'flex', marginTop: 6 }}>
+        <Etiqueta g="not" texto="Cómo llega a entrenar" icono="🌙" alto={alto} sub={`${cfg.label} (${cfg.min}–${cfg.max}) · del feedback`} extra={<SelectorBien />} />
+        <div style={{ position: 'relative', width: W, height: alto }}>
+          <div style={{ position: 'absolute', inset: 0, display: 'flex', gap: GAP }}>
+            {lunesList.map(l => <div key={k(l)} style={{ width: WS, background: cfg.color + '0d', borderRadius: 8 }} />)}
+          </div>
+          <div style={{ position: 'absolute', inset: 0 }}><GraficoBien puntos={puntos} W={W} alto={alto} /></div>
+        </div>
+      </div>
+      <BarraEstirar clave="bien" W={W} />
+    </>)
+  }
+  function FilaBienestarMacro({ semanasCols, COL, W }) {
+    const cfg = BIEN[bienVar], alto = 56
+    const puntos = semanasCols.map((l, i) => {
+      const v = bienSemana(l)
+      return { x: i * COL + COL / 2, v, ancho: COL, corta: false, title: v == null ? '' : `Semana del ${format(l, 'd MMM', { locale: es })} · ${cfg.label} media: ${(Math.round(v * 10) / 10).toString().replace('.', ',')} / ${cfg.max}` }
+    })
+    return (
+      <div style={{ display: 'flex', marginTop: 6 }}>
+        <Etiqueta g="not" texto="Cómo llega a entrenar" icono="🌙" alto={alto} extra={<SelectorBien />} />
+        <div style={{ width: W, height: alto, background: cfg.color + '0d', borderRadius: 8 }}><GraficoBien puntos={puntos} W={W} alto={alto} /></div>
+      </div>
+    )
   }
   function FiltroComentarios() {
     const presentes = new Set([...comPorDia.values()].flat().map(c => c.tipo))
@@ -2115,6 +2215,7 @@ export default function TimelinePlan({
           })()}
 
           {/* Comentarios del cliente (feedback + a mano) */}
+          {grupos.not && <FilaBienestar lunesList={lunesList} WS={WS} GAP={GAP} COL={COL} W={W} micro={micro} />}
           {grupos.not && <FilaComentarios lunesList={lunesList} dias={dias} WS={WS} GAP={GAP} COL={COL} W={W} micro={micro} />}
           {/* Notas: para el cliente e internas (semana + días) */}
           {grupos.not && ['cliente', 'entrenadora'].map(vis => <FilaNotas key={vis} vis={vis} lunesList={lunesList} dias={dias} WS={WS} GAP={GAP} COL={COL} W={W} micro={micro} />)}
