@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
 import { supabase } from '../lib/supabase'
 import { clonarSesion } from '../lib/clonarSesion'
-import { format, addWeeks, addDays, parseISO, differenceInWeeks, differenceInDays, eachDayOfInterval, eachWeekOfInterval, eachMonthOfInterval, startOfWeek, endOfWeek, startOfMonth, endOfMonth, isSameDay, isSameMonth, getISOWeek, startOfDay } from 'date-fns'
+import { format, addWeeks, addDays, parseISO, differenceInWeeks, differenceInDays, eachDayOfInterval, eachWeekOfInterval, eachMonthOfInterval, startOfWeek, endOfWeek, startOfMonth, endOfMonth, isSameDay, isSameMonth, getISOWeek, startOfDay, endOfYear } from 'date-fns'
 import { es } from 'date-fns/locale'
 import { Plus, X, ChevronDown, ChevronRight, Trophy, Calendar, Layers, Pencil, Lock } from 'lucide-react'
 import CalendarioSesiones from '../components/CalendarioSesiones'
@@ -461,7 +461,16 @@ export default function Planificacion({ clientePlanificacion, setPage, setSesion
     if (cargaId !== cargaIdRef.current) return
     resultados1.forEach((r, i) => { if (r.error) console.error('cargarPlanificacion — consulta', i, r.error) })
 
-    const plan = planes?.[0] || null
+    let plan = planes?.[0] || null
+    // Todos los clientes tienen su planificación (timeline corrido desde su alta): si falta, se crea
+    if (!plan) {
+      const { data: cli } = await supabase.from('clientes').select('nombre, fecha_inicio').eq('id', clienteId).maybeSingle()
+      const { data: nueva } = await supabase.from('planificaciones')
+        .insert({ cliente_id: clienteId, nombre: cli?.nombre || 'Planificación', fecha_inicio: cli?.fecha_inicio || format(new Date(), 'yyyy-MM-dd'), fecha_fin: null, tipo: null })
+        .select().single()
+      if (cargaId !== cargaIdRef.current) return
+      plan = nueva || null
+    }
     let bls = [], subs = [], semsAll = []
     if (plan) {
       const [r1, r2, r3] = await Promise.all([
@@ -478,6 +487,19 @@ export default function Planificacion({ clientePlanificacion, setPage, setSesion
 
     const subsMap = {}
     subs.forEach(s => { if (!subsMap[s.bloque_id]) subsMap[s.bloque_id] = []; subsMap[s.bloque_id].push(s) })
+
+    // Sin fecha de fin: el timeline llega hasta lo último que haya (periodos, sesiones,
+    // competiciones) y, como mínimo, a final de año (o del siguiente en sus últimas semanas)
+    if (plan) {
+      const fechas = [
+        endOfYear(addDays(new Date(), 56)),
+        ...bls.filter(b => b.fecha_inicio && b.semanas).map(b => addDays(parseISO(b.fecha_inicio), b.semanas * 7 - 1)),
+        ...(sess || []).filter(s => s.fecha).map(s => parseISO(String(s.fecha).slice(0, 10))),
+        ...(comps || []).filter(c => c.fecha).map(c => parseISO(String(c.fecha).slice(0, 10))),
+      ].filter(d => !isNaN(d))
+      const fin = fechas.reduce((a, b) => (b > a ? b : a))
+      plan = { ...plan, fecha_fin: format(fin, 'yyyy-MM-dd') }
+    }
 
     // Todo se aplica de golpe → React pinta una sola vez
     setPlanificaciones(planes || [])
@@ -528,10 +550,8 @@ export default function Planificacion({ clientePlanificacion, setPage, setSesion
 
   function getInitialForm(tipo, item) {
     switch (tipo) {
-      case 'plan_nuevo':
-        return { cliente_id: clienteSeleccionado || '', nombre: '', fecha_inicio: '', fecha_fin: '', notas: '', tipo: 'deportiva' }
       case 'plan_editar':
-        return { nombre: planificacion?.nombre || '', fecha_inicio: planificacion?.fecha_inicio || '', fecha_fin: planificacion?.fecha_fin || '', notas: planificacion?.notas || '', tipo: planificacion?.tipo || 'deportiva' }
+        return { fecha_inicio: clienteData?.fecha_inicio || planificacion?.fecha_inicio || '' }
       case 'bloque': {
         const fechaInicioDefault = item?.fecha_inicio || (
           bloques.length > 0
@@ -733,21 +753,12 @@ export default function Planificacion({ clientePlanificacion, setPage, setSesion
     try {
       switch (modalTipo) {
 
-        case 'plan_nuevo': {
-          if (!formData.cliente_id || !formData.nombre || !formData.fecha_inicio || !formData.fecha_fin) break
-          {
-            const { count } = await supabase.from('planificaciones').select('id', { count: 'exact', head: true }).eq('cliente_id', formData.cliente_id)
-            if (count) { alert('Este cliente ya tiene su planificación. Cada etapa nueva (preparar una carrera, una recuperación…) se añade como periodo dentro de ella.'); break }
-          }
-          await supabase.from('planificaciones').insert({ cliente_id: formData.cliente_id, nombre: formData.nombre, fecha_inicio: formData.fecha_inicio, fecha_fin: formData.fecha_fin, notas: formData.notas || null, tipo: formData.tipo || 'deportiva' })
-          closeModal()
-          setClienteSeleccionado(formData.cliente_id)
-          break
-        }
-
         case 'plan_editar': {
-          if (!formData.nombre || !formData.fecha_inicio || !formData.fecha_fin) break
-          await supabase.from('planificaciones').update({ nombre: formData.nombre, fecha_inicio: formData.fecha_inicio, fecha_fin: formData.fecha_fin, notas: formData.notas || null, tipo: formData.tipo || 'deportiva' }).eq('id', planificacion.id)
+          // El timeline empieza en la fecha de alta del cliente (la base de datos lo sincroniza)
+          if (!formData.fecha_inicio || !clienteSeleccionado) break
+          const { error } = await supabase.from('clientes').update({ fecha_inicio: formData.fecha_inicio }).eq('id', clienteSeleccionado)
+          if (error) { alert('No se pudo guardar: ' + error.message); break }
+          setClienteData(prev => prev ? { ...prev, fecha_inicio: formData.fecha_inicio } : prev)
           closeModal(); cargarPlanificacion()
           break
         }
@@ -1005,7 +1016,8 @@ export default function Planificacion({ clientePlanificacion, setPage, setSesion
     cargarPlanificacion()
   }
 
-  const esSalud       = planificacion?.tipo === 'salud'
+  // Misma lógica para todos los clientes: ya no hay planificaciones «de salud» sin subperiodos
+  const esSalud       = false
   const esResistencia = !esSalud && clienteData?.perfil_planificacion !== 'fuerza_salud'
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -1015,8 +1027,7 @@ export default function Planificacion({ clientePlanificacion, setPage, setSesion
   function getTituloModal() {
     const esEditar = !!modalItem?.id || (modalTipo === 'semana' && !!modalItem?.semanaData?.id)
     return {
-      plan_nuevo:  'Nueva planificación',
-      plan_editar: 'Editar planificación',
+      plan_editar: 'Inicio del timeline',
       bloque:      esEditar ? 'Editar periodo'             : 'Nuevo periodo',
       subbloque:   esEditar ? 'Editar subperiodo'          : 'Nuevo subperiodo',
       semana:      (() => {
@@ -1039,7 +1050,7 @@ export default function Planificacion({ clientePlanificacion, setPage, setSesion
   }
 
   function getTituloCrear() {
-    return { plan_nuevo: 'Crear planificación', bloque: 'Crear periodo', subbloque: 'Crear subperiodo', semana: 'Guardar semana', sesion: 'Añadir sesión', comp: 'Añadir competición', control: 'Añadir control', nota: 'Añadir nota' }[modalTipo] || 'Guardar'
+    return { bloque: 'Crear periodo', subbloque: 'Crear subperiodo', semana: 'Guardar semana', sesion: 'Añadir sesión', comp: 'Añadir competición', control: 'Añadir control', nota: 'Añadir nota' }[modalTipo] || 'Guardar'
   }
 
   function renderFormulario() {
@@ -1048,56 +1059,13 @@ export default function Planificacion({ clientePlanificacion, setPage, setSesion
     switch (modalTipo) {
 
       // ── PLAN ──────────────────────────────────────────────────────────────
-      case 'plan_nuevo':
       case 'plan_editar':
         return (
           <div style={{ padding: '0 20px 4px' }}>
-            {modalTipo === 'plan_nuevo' && (
-              <div className="form-group">
-                <label className="form-label">Cliente *</label>
-                <select className="form-select" value={formData.cliente_id || ''} onChange={e => fd('cliente_id', e.target.value)}>
-                  <option value="">Selecciona...</option>
-                  {clientes.map(c => <option key={c.id} value={c.id}>{c.nombre}</option>)}
-                </select>
-              </div>
-            )}
-            {(modalTipo === 'plan_nuevo' || modalTipo === 'plan_editar') && (
-              <div className="form-group">
-                <label className="form-label">Tipo de planificación</label>
-                <div style={{ display: 'flex', gap: 10, marginTop: 4 }}>
-                  {[
-                    { val: 'deportiva', label: 'Deportiva / Competición', desc: 'Bloques · Sub-bloques · Semanas · Sesiones con zonas' },
-                    { val: 'salud',     label: 'Salud / Progresión',      desc: 'Bloques · Semanas · Sin sub-bloques' },
-                  ].map(({ val, label, desc }) => {
-                    const active = (formData.tipo || 'deportiva') === val
-                    return (
-                      <button key={val} onClick={() => fd('tipo', val)}
-                        style={{ flex: 1, padding: '12px 10px', borderRadius: 10, border: `2px solid ${active ? 'var(--accent)' : 'var(--border)'}`, background: active ? 'var(--accent-light)' : 'var(--bg)', cursor: 'pointer', textAlign: 'left', transition: 'border 0.15s' }}>
-                        <div style={{ fontSize: 13, fontWeight: 600, color: active ? 'var(--accent)' : 'var(--text)', marginBottom: 4 }}>{label}</div>
-                        <div style={{ fontSize: 11, color: 'var(--text3)', lineHeight: 1.4 }}>{desc}</div>
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-            )}
             <div className="form-group">
-              <label className="form-label">Nombre *</label>
-              <input className="form-input" value={formData.nombre || ''} onChange={e => fd('nombre', e.target.value)} placeholder="Ej: Temporada 2025-2026" autoFocus />
-            </div>
-            <div className="form-row">
-              <div className="form-group">
-                <label className="form-label">Fecha inicio *</label>
-                <input className="form-input" type="date" value={formData.fecha_inicio || ''} onChange={e => fd('fecha_inicio', e.target.value)} />
-              </div>
-              <div className="form-group">
-                <label className="form-label">Fecha fin *</label>
-                <input className="form-input" type="date" value={formData.fecha_fin || ''} onChange={e => fd('fecha_fin', e.target.value)} />
-              </div>
-            </div>
-            <div className="form-group">
-              <label className="form-label">Notas</label>
-              <textarea className="form-textarea" value={formData.notas || ''} onChange={e => fd('notas', e.target.value)} />
+              <label className="form-label">Fecha de alta del cliente</label>
+              <input className="form-input" type="date" value={formData.fecha_inicio || ''} onChange={e => fd('fecha_inicio', e.target.value)} autoFocus />
+              <div style={{ fontSize: 11.5, color: 'var(--text3)', marginTop: 6, lineHeight: 1.4 }}>El timeline empieza aquí y no tiene fecha de fin. Si ya hay periodos anteriores a esta fecha, empieza en el primero.</div>
             </div>
           </div>
         )
@@ -1840,15 +1808,7 @@ export default function Planificacion({ clientePlanificacion, setPage, setSesion
           {clienteData?.token_cliente && (
             <button className="btn btn-ghost btn-sm" title="Configurar y compartir portal" onClick={() => setPortalModal(true)}>🔗 Portal</button>
           )}
-          {planificacion && <button className="btn btn-ghost" onClick={() => openModal('plan_editar')}>Editar</button>}
-          {planificacion && (
-            <button className="btn btn-ghost" style={{ color: 'var(--danger)' }} onClick={async () => {
-              if (!window.confirm(`¿Eliminar la planificación "${planificacion.nombre}"?`)) return
-              await supabase.from('planificaciones').delete().eq('id', planificacion.id)
-              setPlanificacion(null); setBloques([]); setSemanas({}); setSubbloques({}); setCompeticiones([]); setSesiones([])
-              cargarPlanificacion()
-            }}><X size={13} /> Eliminar</button>
-          )}
+          {planificacion && <button className="btn btn-ghost" onClick={() => openModal('plan_editar')} title="Cambiar la fecha de alta del cliente (inicio del timeline)">📅 Inicio</button>}
           <div style={{ position: 'relative' }}>
             <button className="btn btn-primary" onClick={() => setMenuAnadir(v => !v)}>
               <Plus size={13} /> Añadir
@@ -1856,12 +1816,6 @@ export default function Planificacion({ clientePlanificacion, setPage, setSesion
             {menuAnadir && (
               <div style={{ position: 'absolute', right: 0, top: '100%', marginTop: 4, background: 'var(--surface, var(--bg))', border: '1px solid var(--border)', borderRadius: 'var(--radius)', boxShadow: '0 4px 16px rgba(0,0,0,0.1)', zIndex: 200, minWidth: 200, overflow: 'hidden' }}
                 onMouseLeave={() => setMenuAnadir(false)}>
-                {!planificacion && (
-                <button className="btn btn-ghost" style={{ width: '100%', justifyContent: 'flex-start', borderRadius: 0, padding: '10px 16px', fontSize: 13 }}
-                  onClick={() => { setMenuAnadir(false); openModal('plan_nuevo') }}>
-                  + Nueva planificación
-                </button>
-                )}
                 {planificacion && (<>
                   {[
                     ['bloque',   '+ Bloque'],
@@ -1882,8 +1836,8 @@ export default function Planificacion({ clientePlanificacion, setPage, setSesion
                     </button>
                   )}
                   <button className="btn btn-ghost" style={{ width: '100%', justifyContent: 'flex-start', borderRadius: 0, padding: '10px 16px', fontSize: 13 }}
-                    onClick={() => { setMenuAnadir(false); setFormCopiar({ cliente_id: '', fecha_inicio: planificacion.fecha_inicio, nombre: planificacion.nombre + ' (copia)' }); setModalCopiar(true) }}>
-                    📋 Copiar planificación
+                    onClick={() => { setMenuAnadir(false); setFormCopiar({ cliente_id: '', fecha_inicio: bloques.filter(b => b.fecha_inicio).map(b => b.fecha_inicio).sort()[0] || planificacion.fecha_inicio, nombre: '' }); setModalCopiar(true) }}>
+                    📋 Copiar periodos a otro cliente
                   </button>
                 </>)}
               </div>
@@ -1918,10 +1872,7 @@ export default function Planificacion({ clientePlanificacion, setPage, setSesion
       {!loading && clienteSeleccionado && !planificacion && (
         <div className="empty">
           <Calendar size={40} />
-          <p>No hay planificación para este cliente.</p>
-          <button className="btn btn-primary" style={{ marginTop: 16 }} onClick={() => openModal('plan_nuevo')}>
-            <Plus size={13} /> Crear planificación
-          </button>
+          <p>Preparando el timeline del cliente…</p>
         </div>
       )}
 
@@ -2693,13 +2644,13 @@ export default function Planificacion({ clientePlanificacion, setPage, setSesion
         <div className="modal-backdrop" onClick={() => setModalCopiar(false)}>
           <div className="modal" onClick={e => e.stopPropagation()}>
             <div className="modal-header">
-              <span className="modal-title">Copiar planificación</span>
+              <span className="modal-title">Copiar periodos a otro cliente</span>
               <button className="btn btn-ghost btn-sm" onClick={() => setModalCopiar(false)}><X size={14} /></button>
             </div>
             <div style={{ padding: '0 20px 4px' }}>
               <div style={{ fontSize: 13, color: 'var(--text2)', marginBottom: 16, padding: '10px 14px', background: 'var(--bg2)', borderRadius: 'var(--radius)' }}>
-                Copiando: <strong>{planificacion?.nombre}</strong><br />
-                <span style={{ fontSize: 11, color: 'var(--text3)', fontFamily: 'var(--mono)' }}>Se copiarán bloques y sub bloques. Los datos reales no se copian.</span>
+                Periodos de: <strong>{planificacion?.nombre}</strong><br />
+                <span style={{ fontSize: 11, color: 'var(--text3)', fontFamily: 'var(--mono)' }}>Se copian los periodos y subperiodos a la planificación del otro cliente. Los datos reales no se copian.</span>
               </div>
               <div className="form-group">
                 <label className="form-label">Cliente destino *</label>
@@ -2709,32 +2660,28 @@ export default function Planificacion({ clientePlanificacion, setPage, setSesion
                 </select>
               </div>
               <div className="form-group">
-                <label className="form-label">Nombre *</label>
-                <input className="form-input" value={formCopiar.nombre} onChange={e => setFormCopiar(f => ({ ...f, nombre: e.target.value }))} />
-              </div>
-              <div className="form-group">
-                <label className="form-label">Nueva fecha de inicio *</label>
+                <label className="form-label">El primer periodo empieza el *</label>
                 <input className="form-input" type="date" value={formCopiar.fecha_inicio} onChange={e => setFormCopiar(f => ({ ...f, fecha_inicio: e.target.value }))} />
               </div>
             </div>
             <div className="modal-footer">
               <button className="btn btn-ghost" onClick={() => setModalCopiar(false)}>Cancelar</button>
-              <button className="btn btn-primary" disabled={saving || !formCopiar.cliente_id || !formCopiar.fecha_inicio || !formCopiar.nombre}
+              <button className="btn btn-primary" disabled={saving || !formCopiar.cliente_id || !formCopiar.fecha_inicio}
                 onClick={async () => {
                   setSaving(true)
                   try {
-                    const { count: yaTiene } = await supabase.from('planificaciones').select('id', { count: 'exact', head: true }).eq('cliente_id', formCopiar.cliente_id)
-                    if (yaTiene) { alert('Ese cliente ya tiene su planificación: cada cliente tiene una sola. Copia los periodos dentro de la suya.'); return }
-                    const offsetDias = (new Date(formCopiar.fecha_inicio) - new Date(planificacion.fecha_inicio)) / (1000 * 60 * 60 * 24)
-                    const nuevaFin   = new Date(planificacion.fecha_fin); nuevaFin.setDate(nuevaFin.getDate() + offsetDias)
-                    const { data: nuevaPlan } = await supabase.from('planificaciones').insert({ cliente_id: formCopiar.cliente_id, nombre: formCopiar.nombre, fecha_inicio: formCopiar.fecha_inicio, fecha_fin: nuevaFin.toISOString().split('T')[0], notas: planificacion.notas || null }).select().single()
+                    // Cada cliente tiene una sola planificación: los periodos se copian dentro de la suya
+                    const { data: nuevaPlan } = await supabase.from('planificaciones').select('id').eq('cliente_id', formCopiar.cliente_id).order('created_at').limit(1).maybeSingle()
+                    if (!nuevaPlan) { alert('Ese cliente todavía no tiene timeline: ábrelo una vez en Planificación y vuelve a probar.'); return }
+                    const primero = bloques.filter(b => b.fecha_inicio).map(b => b.fecha_inicio).sort()[0] || planificacion.fecha_inicio
+                    const offsetDias = Math.round((new Date(formCopiar.fecha_inicio) - new Date(primero)) / (1000 * 60 * 60 * 24))
                     for (const b of bloques) {
                       const nfb = new Date(b.fecha_inicio); nfb.setDate(nfb.getDate() + offsetDias)
                       const { data: nb } = await supabase.from('bloques').insert({ planificacion_id: nuevaPlan.id, nombre: b.nombre, fase: b.fase, carga: b.carga, semanas: b.semanas, fecha_inicio: nfb.toISOString().split('T')[0], objetivo: b.objetivo || null, contenidos: b.contenidos || null, color: b.color || '#2d6a4f', orden: b.orden }).select().single()
                       for (const s of (subbloques[b.id] || [])) await supabase.from('subbloques').insert({ bloque_id: nb.id, nombre: s.nombre, semana_inicio: s.semana_inicio, semana_fin: s.semana_fin, objetivo: s.objetivo || null, notas: s.notas || null, zona1_2: s.zona1_2 || 0, zona3_4: s.zona3_4 || 0, zona5: s.zona5 || 0, km_min: s.km_min || null, km_max: s.km_max || null })
                     }
-                    setModalCopiar(false); alert('Planificación copiada.'); setClienteSeleccionado(formCopiar.cliente_id)
-                  } catch { alert('Error al copiar.') } finally { setSaving(false) }
+                    setModalCopiar(false); alert('Periodos copiados.'); setClienteSeleccionado(formCopiar.cliente_id)
+                  } catch (e) { alert('Error al copiar' + (e?.message ? ': ' + e.message : '.')) } finally { setSaving(false) }
                 }}>
                 {saving ? 'Copiando...' : 'Copiar'}
               </button>
