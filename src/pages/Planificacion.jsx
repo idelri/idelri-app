@@ -302,7 +302,7 @@ export default function Planificacion({ clientePlanificacion, setPage, setSesion
   const [clienteSeleccionado, setClienteSeleccionado] = useState(null)
   const [clienteData,         setClienteData]         = useState(null)
   const [planificacion,       setPlanificacion]       = useState(null)
-  const [planificaciones,     setPlanificaciones]     = useState([])
+  const [, setPlanificaciones]     = useState([])
   const [bloques,             setBloques]             = useState([])
   const [subbloques,          setSubbloques]          = useState({})
   const [semanas,             setSemanas]             = useState({})  // legacy: map bloque_id → rows
@@ -446,7 +446,8 @@ export default function Planificacion({ clientePlanificacion, setPage, setSesion
     if (!silencioso) setLoading(true)
 
     const resultados1 = await Promise.all([
-      supabase.from('planificaciones').select('*').eq('cliente_id', clienteId).order('created_at', { ascending: false }),
+      // Una sola planificación por cliente: la principal es la primera que se creó
+      supabase.from('planificaciones').select('*').eq('cliente_id', clienteId).order('created_at', { ascending: true }),
       supabase.from('sesiones').select('*').eq('cliente_id', clienteId).order('fecha', { ascending: true, nullsFirst: false }).order('orden', { ascending: true }),
       supabase.from('sesion_feedback').select('sesion_id, submitted_at, data, sesiones!inner(cliente_id)').eq('sesiones.cliente_id', clienteId),
       supabase.from('competiciones').select('*').eq('cliente_id', clienteId).order('fecha'),
@@ -734,6 +735,10 @@ export default function Planificacion({ clientePlanificacion, setPage, setSesion
 
         case 'plan_nuevo': {
           if (!formData.cliente_id || !formData.nombre || !formData.fecha_inicio || !formData.fecha_fin) break
+          {
+            const { count } = await supabase.from('planificaciones').select('id', { count: 'exact', head: true }).eq('cliente_id', formData.cliente_id)
+            if (count) { alert('Este cliente ya tiene su planificación. Cada etapa nueva (preparar una carrera, una recuperación…) se añade como periodo dentro de ella.'); break }
+          }
           await supabase.from('planificaciones').insert({ cliente_id: formData.cliente_id, nombre: formData.nombre, fecha_inicio: formData.fecha_inicio, fecha_fin: formData.fecha_fin, notas: formData.notas || null, tipo: formData.tipo || 'deportiva' })
           closeModal()
           setClienteSeleccionado(formData.cliente_id)
@@ -1851,10 +1856,12 @@ export default function Planificacion({ clientePlanificacion, setPage, setSesion
             {menuAnadir && (
               <div style={{ position: 'absolute', right: 0, top: '100%', marginTop: 4, background: 'var(--surface, var(--bg))', border: '1px solid var(--border)', borderRadius: 'var(--radius)', boxShadow: '0 4px 16px rgba(0,0,0,0.1)', zIndex: 200, minWidth: 200, overflow: 'hidden' }}
                 onMouseLeave={() => setMenuAnadir(false)}>
+                {!planificacion && (
                 <button className="btn btn-ghost" style={{ width: '100%', justifyContent: 'flex-start', borderRadius: 0, padding: '10px 16px', fontSize: 13 }}
                   onClick={() => { setMenuAnadir(false); openModal('plan_nuevo') }}>
                   + Nueva planificación
                 </button>
+                )}
                 {planificacion && (<>
                   {[
                     ['bloque',   '+ Bloque'],
@@ -1892,12 +1899,6 @@ export default function Planificacion({ clientePlanificacion, setPage, setSesion
           <option value="">Selecciona un cliente...</option>
           {clientes.map(c => <option key={c.id} value={c.id}>{c.nombre}</option>)}
         </select>
-        {planificaciones.length > 1 && (
-          <select className="form-select" style={{ maxWidth: 260 }} value={planificacion?.id || ''}
-            onChange={e => { const p = planificaciones.find(x => x.id === e.target.value); setPlanificacion(p || null); setBloques([]); setSemanas({}); setSubbloques({}) }}>
-            {planificaciones.map(p => <option key={p.id} value={p.id}>{p.nombre}</option>)}
-          </select>
-        )}
         {planificacion && (
           <div className="flex gap-2">
             {[['timeline','Timeline'],['lista','Lista'],['calendario','Calendario'],['recursos','Recursos'],['seguimiento','Seguimiento'],['timeline_old','Timeline anterior']].map(([v, label]) => (
@@ -2722,6 +2723,8 @@ export default function Planificacion({ clientePlanificacion, setPage, setSesion
                 onClick={async () => {
                   setSaving(true)
                   try {
+                    const { count: yaTiene } = await supabase.from('planificaciones').select('id', { count: 'exact', head: true }).eq('cliente_id', formCopiar.cliente_id)
+                    if (yaTiene) { alert('Ese cliente ya tiene su planificación: cada cliente tiene una sola. Copia los periodos dentro de la suya.'); return }
                     const offsetDias = (new Date(formCopiar.fecha_inicio) - new Date(planificacion.fecha_inicio)) / (1000 * 60 * 60 * 24)
                     const nuevaFin   = new Date(planificacion.fecha_fin); nuevaFin.setDate(nuevaFin.getDate() + offsetDias)
                     const { data: nuevaPlan } = await supabase.from('planificaciones').insert({ cliente_id: formCopiar.cliente_id, nombre: formCopiar.nombre, fecha_inicio: formCopiar.fecha_inicio, fecha_fin: nuevaFin.toISOString().split('T')[0], notas: planificacion.notas || null }).select().single()

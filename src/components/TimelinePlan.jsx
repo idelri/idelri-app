@@ -503,27 +503,51 @@ export default function TimelinePlan({
   }
 
   // ── Planes del deportista (todas sus planificaciones) y sus contenidos ──
-  const [planes, setPlanes] = useState([planificacion])
+  // Planes específicos dentro de la planificación (trabajo de ritmos, base…), cada uno con sus fechas y contenidos
+  const [planes, setPlanes] = useState([])
+  const [recPlanes, setRecPlanes] = useState(0)
+  const [formPlan, setFormPlan] = useState(null) // { id?, nombre, fecha_inicio, fecha_fin, notas }
+  function abrirFormPlan(p) {
+    if (p) { setFormPlan({ id: p.id, nombre: p.nombre, fecha_inicio: String(p.fecha_inicio).slice(0, 10), fecha_fin: String(p.fecha_fin).slice(0, 10), notas: p.notas || '' }); return }
+    const ini = lunes(new Date())
+    setFormPlan({ nombre: '', fecha_inicio: format(ini, 'yyyy-MM-dd'), fecha_fin: format(addDays(ini, 8 * 7 - 1), 'yyyy-MM-dd'), notas: '' })
+  }
+  async function guardarPlan(f) {
+    if (!f.nombre.trim() || !f.fecha_inicio || !f.fecha_fin) return
+    if (f.fecha_fin < f.fecha_inicio) { alert('La fecha de fin es anterior a la de inicio.'); return }
+    const datos = { nombre: f.nombre.trim(), fecha_inicio: f.fecha_inicio, fecha_fin: f.fecha_fin, notas: f.notas.trim() || null }
+    const { error } = f.id
+      ? await supabase.from('planes').update(datos).eq('id', f.id)
+      : await supabase.from('planes').insert({ ...datos, planificacion_id: planificacion.id, tipo: planificacion.tipo || null, orden: planes.length })
+    if (error) { alert('No se pudo guardar el plan: ' + error.message); return }
+    setFormPlan(null); setRecPlanes(n => n + 1)
+  }
+  async function borrarPlan(f) {
+    const n = contenidos.filter(c => c.plan_id === f.id).length
+    if (!window.confirm(`¿Borrar el plan «${f.nombre}»${n ? ` y sus ${n} contenidos` : ''}? No se puede deshacer.`)) return
+    const { error } = await supabase.from('planes').delete().eq('id', f.id)
+    if (error) { alert('No se pudo borrar: ' + error.message); return }
+    setContenidos(cs => cs.filter(c => c.plan_id !== f.id))
+    setFormPlan(null); setRecPlanes(x => x + 1)
+  }
   useEffect(() => {
     let vivo = true
-    if (!planificacion.cliente_id) { setPlanes([planificacion]); return }
-    supabase.from('planificaciones').select('id, nombre, fecha_inicio, fecha_fin, notas, tipo, cliente_id').eq('cliente_id', planificacion.cliente_id).order('fecha_inicio')
-      .then(({ data }) => { if (vivo) setPlanes((data && data.length ? data : [planificacion]).filter(x => x.fecha_inicio && x.fecha_fin)) })
+    supabase.from('planes').select('*').eq('planificacion_id', planificacion.id).order('fecha_inicio').order('orden')
+      .then(({ data }) => { if (vivo) setPlanes((data || []).filter(x => x.fecha_inicio && x.fecha_fin)) })
     return () => { vivo = false }
-  }, [planificacion])
+  }, [planificacion.id, recPlanes])
   const planIds = planes.map(x => x.id).join(',')
   const [contenidos, setContenidos] = useState([])
   const { grupos: catGrupos, etiquetas: catEtiquetas } = useCategorias()
   const [editorCont, setEditorCont] = useState(null) // { clave, titulo, x, y, fecha, lunes, modoSemana, planId }
   useEffect(() => {
     let vivo = true
-    const ids = planIds ? planIds.split(',') : [planificacion.id]
-    supabase.from('planificacion_contenidos').select('*').in('planificacion_id', ids).order('fecha').order('orden')
+    supabase.from('planificacion_contenidos').select('*').eq('planificacion_id', planificacion.id).order('fecha').order('orden')
       .then(({ data }) => { if (vivo) setContenidos(data || []) })
     return () => { vivo = false }
   }, [planIds, planificacion.id])
   const contPorDia = useMemo(() => {
-    const m = new Map(); contenidos.forEach(c => { const kk = c.planificacion_id + '|' + String(c.fecha).slice(0, 10); if (!m.has(kk)) m.set(kk, []); m.get(kk).push(c) }); return m
+    const m = new Map(); contenidos.forEach(c => { const kk = c.plan_id + '|' + String(c.fecha).slice(0, 10); if (!m.has(kk)) m.set(kk, []); m.get(kk).push(c) }); return m
   }, [contenidos])
   const contDia = (d, pid) => pid ? (contPorDia.get(pid + '|' + k(d)) || []) : planes.flatMap(p => contPorDia.get(p.id + '|' + k(d)) || [])
   const agruparCont = lista => {
@@ -531,7 +555,7 @@ export default function TimelinePlan({
   }
   // Contenidos distintos de cada plan (filas cuando el plan está desplegado), por orden de aparición
   const contenidosPlan = pid => {
-    const lista = agruparCont(contenidos.filter(c => c.planificacion_id === pid))
+    const lista = agruparCont(contenidos.filter(c => c.plan_id === pid))
     const et = id => catEtiquetas.find(e => e.id === id)
     const gOrd = id => { const i = catGrupos.findIndex(g => g.id === id); return i < 0 ? 999 : i }
     const clave = (c, i) => {
@@ -555,14 +579,15 @@ export default function TimelinePlan({
   const colorDe = (texto, etiqueta) => etiqueta?.color || contenidos.find(c => c.texto.trim().toLowerCase() === texto.toLowerCase())?.color || colorContenido(texto)
   async function anadirContenido(texto, alcance, etiqueta) {
     const ed = editorCont; if (!ed) return
-    const pid = ed.planId || planificacion.id
+    const pid = ed.planId
+    if (!pid) return
     const l = ed.lunes
     let fechas = []
     if (alcance === 'dia' && ed.fecha) fechas = [ed.fecha]
     else if (alcance === 'semana') fechas = Array.from({ length: 7 }, (_, i) => addDays(l, i))
     else { fechas = Array.from({ length: 7 }, (_, i) => addDays(l, i)).filter(d => dia(d).ses.length); if (!fechas.length) fechas = [ed.fecha || l] }
     const filas = fechas.filter(d => !contDia(d, pid).some(c => c.texto.trim().toLowerCase() === texto.toLowerCase()))
-      .map(d => ({ planificacion_id: pid, fecha: k(d), texto, etiqueta_id: etiqueta?.id || null, color: colorDe(texto, etiqueta), orden: contDia(d, pid).length }))
+      .map(d => ({ planificacion_id: planificacion.id, plan_id: pid, fecha: k(d), texto, etiqueta_id: etiqueta?.id || null, color: colorDe(texto, etiqueta), orden: contDia(d, pid).length }))
     if (!filas.length) return
     const { data, error } = await supabase.from('planificacion_contenidos').insert(filas).select()
     if (error) { alert('No se pudo guardar: ' + error.message); return }
@@ -576,7 +601,7 @@ export default function TimelinePlan({
   async function alternarContenido(pid, c, d) {
     const ya = contDia(d, pid).filter(x => x.texto.trim().toLowerCase() === c.texto.trim().toLowerCase())
     if (ya.length) return quitarContenido(ya.map(x => x.id))
-    const { data, error } = await supabase.from('planificacion_contenidos').insert({ planificacion_id: pid, fecha: k(d), texto: c.texto, etiqueta_id: c.etiqueta_id || null, color: c.color || colorContenido(c.texto), orden: contDia(d, pid).length }).select()
+    const { data, error } = await supabase.from('planificacion_contenidos').insert({ planificacion_id: planificacion.id, plan_id: pid, fecha: k(d), texto: c.texto, etiqueta_id: c.etiqueta_id || null, color: c.color || colorContenido(c.texto), orden: contDia(d, pid).length }).select()
     if (error) { alert('No se pudo guardar: ' + error.message); return }
     setContenidos(cs => [...cs, ...(data || [])])
   }
@@ -592,9 +617,9 @@ export default function TimelinePlan({
     const nueva = r => k(addDays(parseISO(String(r.fecha).slice(0, 10)), delta))
     const mueven = new Set(modo === 'mover' ? filas.map(r => r.id) : [])
     // ya hay ese mismo contenido en el día destino (sin contar los que también se están moviendo)
-    const yaEn = r => contenidos.some(x => x.id !== r.id && !mueven.has(x.id) && x.planificacion_id === r.planificacion_id && String(x.fecha).slice(0, 10) === nueva(r) && x.texto.trim().toLowerCase() === r.texto.trim().toLowerCase())
+    const yaEn = r => contenidos.some(x => x.id !== r.id && !mueven.has(x.id) && x.plan_id === r.plan_id && String(x.fecha).slice(0, 10) === nueva(r) && x.texto.trim().toLowerCase() === r.texto.trim().toLowerCase())
     if (modo === 'copiar') {
-      const ins = filas.filter(r => !yaEn(r)).map(r => ({ planificacion_id: r.planificacion_id, fecha: nueva(r), texto: r.texto, color: r.color, etiqueta_id: r.etiqueta_id || null, orden: r.orden ?? 0 }))
+      const ins = filas.filter(r => !yaEn(r)).map(r => ({ planificacion_id: r.planificacion_id, plan_id: r.plan_id, fecha: nueva(r), texto: r.texto, color: r.color, etiqueta_id: r.etiqueta_id || null, orden: r.orden ?? 0 }))
       if (!ins.length) return
       const { data, error } = await supabase.from('planificacion_contenidos').insert(ins).select()
       if (error) { alert('No se pudo copiar: ' + error.message); return }
@@ -620,7 +645,7 @@ export default function TimelinePlan({
   async function hacerDeshacer() {
     const d = deshacer; if (!d) return
     setDeshacer(null)
-    const { data, error } = await supabase.from('planificacion_contenidos').insert(d.filas.map(r => ({ planificacion_id: r.planificacion_id, fecha: String(r.fecha).slice(0, 10), texto: r.texto, color: r.color, etiqueta_id: r.etiqueta_id || null, orden: r.orden ?? 0 }))).select()
+    const { data, error } = await supabase.from('planificacion_contenidos').insert(d.filas.map(r => ({ planificacion_id: r.planificacion_id, plan_id: r.plan_id, fecha: String(r.fecha).slice(0, 10), texto: r.texto, color: r.color, etiqueta_id: r.etiqueta_id || null, orden: r.orden ?? 0 }))).select()
     if (error) { alert('No se pudo deshacer: ' + error.message); return }
     setContenidos(cs => [...cs, ...(data || [])])
   }
@@ -962,7 +987,7 @@ export default function TimelinePlan({
       ;(sesiones || []).filter(z => z.fecha && !z.recurso && fs.has(fechaDeItem(z))).forEach(z => n.set(claveSel('sesion', z.id), { ...z, _tipo: 'sesion' }))
       notasLoc.filter(z => fs.has(fechaDeItem(z))).forEach(z => n.set(claveSel('nota', z.id), { ...z, _tipo: 'nota' }))
       const porDiaPlan = new Map()
-      contenidos.filter(c => fs.has(String(c.fecha).slice(0, 10))).forEach(c => { const kk = c.planificacion_id + '|*|' + String(c.fecha).slice(0, 10); if (!porDiaPlan.has(kk)) porDiaPlan.set(kk, []); porDiaPlan.get(kk).push(c) })
+      contenidos.filter(c => fs.has(String(c.fecha).slice(0, 10))).forEach(c => { const kk = c.plan_id + '|*|' + String(c.fecha).slice(0, 10); if (!porDiaPlan.has(kk)) porDiaPlan.set(kk, []); porDiaPlan.get(kk).push(c) })
       porDiaPlan.forEach((filas, kk) => n.set(claveSel('cont', kk), { id: kk, fecha: String(filas[0].fecha).slice(0, 10), filas, _tipo: 'cont', texto: filas.map(f => f.texto).join(', ') }))
       return n
     })
@@ -1054,15 +1079,15 @@ export default function TimelinePlan({
     if (!conts.length && !items.length) return
     if (items.length) onMoverItems?.(items, destino, modo)
     if (!conts.length) return
-    const yaEn = (pid, t) => contenidos.some(c => c.planificacion_id === pid && String(c.fecha).slice(0, 10) === destino && c.texto.trim().toLowerCase() === t.trim().toLowerCase())
+    const yaEn = (pid, t) => contenidos.some(c => c.plan_id === pid && String(c.fecha).slice(0, 10) === destino && c.texto.trim().toLowerCase() === t.trim().toLowerCase())
     if (modo === 'copiar') {
-      const filas = conts.filter(c => !yaEn(c.planificacion_id, c.texto)).map(c => ({ planificacion_id: c.planificacion_id, fecha: destino, texto: c.texto, color: c.color, etiqueta_id: c.etiqueta_id || null, orden: c.orden ?? 0 }))
+      const filas = conts.filter(c => !yaEn(c.plan_id, c.texto)).map(c => ({ planificacion_id: c.planificacion_id, plan_id: c.plan_id, fecha: destino, texto: c.texto, color: c.color, etiqueta_id: c.etiqueta_id || null, orden: c.orden ?? 0 }))
       if (!filas.length) return
       const { data, error } = await supabase.from('planificacion_contenidos').insert(filas).select()
       if (error) { alert('No se pudo copiar: ' + error.message); return }
       setContenidos(cs => [...cs, ...(data || [])])
     } else {
-      const duplic = conts.filter(c => yaEn(c.planificacion_id, c.texto)).map(c => c.id)
+      const duplic = conts.filter(c => yaEn(c.plan_id, c.texto)).map(c => c.id)
       const mover = conts.filter(c => !duplic.includes(c.id)).map(c => c.id)
       setContenidos(cs => cs.filter(c => !duplic.includes(c.id)).map(c => mover.includes(c.id) ? { ...c, fecha: destino } : c))
       if (duplic.length) await supabase.from('planificacion_contenidos').delete().in('id', duplic)
@@ -1301,7 +1326,8 @@ export default function TimelinePlan({
       )}
       <EditorTexto cfg={edTexto} onCerrar={() => setEdTexto(null)} />
       <EditorContenidos abierto={editorCont} onCerrar={() => setEditorCont(null)} items={itemsEditor} sugerencias={sugerencias}
-        onAnadir={anadirContenido} onQuitar={quitarContenido} modoSemana={!!editorCont?.modoSemana} catGrupos={catGrupos} catEtiquetas={catEtiquetas} tipoPlan={planes.find(x => x.id === editorCont?.planId)?.tipo} />
+        onAnadir={anadirContenido} onQuitar={quitarContenido} modoSemana={!!editorCont?.modoSemana} catGrupos={catGrupos} catEtiquetas={catEtiquetas} tipoPlan={planes.find(x => x.id === editorCont?.planId)?.tipo || planificacion.tipo} />
+      {formPlan && <FormPlanModal inicial={formPlan} onGuardar={guardarPlan} onBorrar={borrarPlan} onCerrar={() => setFormPlan(null)} />}
     </div>
   )
 
@@ -1390,6 +1416,7 @@ export default function TimelinePlan({
             : <FilaSemanasTitulo alto={26} W={W} cols={semanasCols} COL={COL} />)}
 
           {grupos.pla && <PlanesMacro semanasCols={semanasCols} COL={COL} W={W} xDe={xDe} ini0={ini0} />}
+          {grupos.pla && <FilaNuevoPlan W={W} />}
 
           {grupos.pla && (
             <div style={{ display: 'flex', marginTop: 6 }}>
@@ -1877,8 +1904,24 @@ export default function TimelinePlan({
             <span onClick={e => { e.stopPropagation(); todosSubs(p.id, conSubs, !todosAbiertos) }} title={todosAbiertos ? 'Ocultar todos los subcontenidos' : 'Mostrar todos los subcontenidos'}
               style={{ fontSize: 9.5, fontWeight: 800, color: '#5c4a06', border: '1px solid #5c4a0655', borderRadius: 5, padding: '0 3px', lineHeight: '14px', background: todosAbiertos ? '#5c4a061a' : 'transparent' }}>{todosAbiertos ? '−' : '+'}sub</span>
           )}
+          <span onClick={e => { e.stopPropagation(); abrirFormPlan(p) }} title="Editar o borrar el plan" style={{ fontSize: 10.5, color: '#5c4a06', padding: '0 2px', cursor: 'pointer' }}>✎</span>
           <span style={{ fontSize: 9, color: '#5c4a06', transform: abierto ? 'rotate(90deg)' : 'none', transition: 'transform .15s' }}>▶</span>
         </div>
+      </div>
+    )
+  }
+  // Fila para crear un plan específico (trabajo de ritmos, base aeróbica…) dentro de la planificación
+  function FilaNuevoPlan({ W }) {
+    return (
+      <div style={{ display: 'flex', marginTop: 4 }}>
+        <div style={{ width: LABEL_W, minWidth: LABEL_W, height: 24, display: 'flex', alignItems: 'stretch', position: 'sticky', left: 0, zIndex: 5, background: 'var(--surface)' }}>
+          <div style={{ width: 4, background: GRUPOS.pla.color, opacity: .35, margin: '2px 0' }} />
+          <button onClick={() => abrirFormPlan(null)} title="Añadir un plan específico (con sus fechas y contenidos) dentro de la planificación"
+            style={{ flex: 1, margin: '2px 8px', borderRadius: 99, border: `1px dashed ${GRUPOS.pla.color}88`, background: 'transparent', color: '#7a5b04', fontSize: 11, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}>
+            + Nuevo plan
+          </button>
+        </div>
+        <div style={{ width: W, height: 24 }} />
       </div>
     )
   }
@@ -2221,6 +2264,7 @@ export default function TimelinePlan({
 
           {/* Planes y sus contenidos */}
           {grupos.pla && <PlanesDias lunesList={lunesList} dias={dias} WS={WS} GAP={GAP} COL={COL} W={W} micro={micro} Celdas={Celdas} />}
+          {grupos.pla && <FilaNuevoPlan W={W} />}
 
           {/* Planificación: carga del día */}
           {grupos.pla && (
@@ -2347,6 +2391,34 @@ function Chip({ children, bg, color, borde, titulo, onClick, multi, style: extra
     <div onClick={onClick} title={titulo} {...rest}
       style={{ ...(extra || {}), fontSize: 9.5, fontWeight: 700, padding: '3px 4px', borderRadius: 6, background: bg, color, border: borde || 'none', whiteSpace: multi ? 'normal' : 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', cursor: onClick ? 'pointer' : 'default', textAlign: multi ? 'left' : 'center', lineHeight: multi ? 1.3 : 'normal', overflowWrap: 'anywhere', flexShrink: 0 }}>
       {children}
+    </div>
+  )
+}
+
+// Formulario de un plan específico (fuera del componente para que no se reinicie al repintar el timeline)
+function FormPlanModal({ inicial, onGuardar, onBorrar, onCerrar }) {
+  const [f, setF] = useState(inicial)
+  const campo = { width: '100%', boxSizing: 'border-box', border: '1px solid var(--border)', borderRadius: 7, padding: '6px 8px', fontSize: 13, fontFamily: 'inherit', background: 'var(--bg, #fff)', color: 'var(--text)' }
+  const et = { fontSize: 11, fontWeight: 600, color: 'var(--text3)', marginBottom: 3, display: 'block' }
+  return (
+    <div onClick={() => onCerrar()} style={{ position: 'fixed', inset: 0, zIndex: 120, background: 'rgba(0,0,0,.25)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+      <div onClick={e => e.stopPropagation()} style={{ width: 380, maxWidth: '100%', background: 'var(--surface, #fff)', borderRadius: 12, boxShadow: '0 16px 40px rgba(0,0,0,.2)', padding: 16, display: 'flex', flexDirection: 'column', gap: 10, fontFamily: 'var(--font)' }}>
+        <div style={{ fontSize: 14, fontWeight: 700 }}>{f.id ? 'Editar plan' : 'Nuevo plan'}</div>
+        <div style={{ fontSize: 11.5, color: 'var(--text3)', marginTop: -6 }}>Un plan específico dentro de la planificación (por ejemplo, trabajo de ritmos o base aeróbica), con sus fechas y sus contenidos.</div>
+        <label><span style={et}>Nombre</span><input autoFocus style={campo} value={f.nombre} onChange={e => setF({ ...f, nombre: e.target.value })} placeholder="Ej: Trabajo de ritmos específicos"
+          onKeyDown={e => { if (e.key === 'Enter') onGuardar(f) }} /></label>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <label style={{ flex: 1 }}><span style={et}>Desde</span><input type="date" style={campo} value={f.fecha_inicio} onChange={e => setF({ ...f, fecha_inicio: e.target.value })} /></label>
+          <label style={{ flex: 1 }}><span style={et}>Hasta</span><input type="date" style={campo} value={f.fecha_fin} onChange={e => setF({ ...f, fecha_fin: e.target.value })} /></label>
+        </div>
+        <label><span style={et}>Notas (opcional)</span><textarea style={{ ...campo, minHeight: 60, resize: 'vertical' }} value={f.notas} onChange={e => setF({ ...f, notas: e.target.value })} /></label>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 2 }}>
+          {f.id && <button onClick={() => onBorrar(f)} style={{ border: 'none', background: 'transparent', color: '#dc2626', fontSize: 12, cursor: 'pointer', fontFamily: 'inherit', padding: 0 }}>Borrar plan</button>}
+          <span style={{ flex: 1 }} />
+          <button className="btn btn-ghost btn-sm" onClick={() => onCerrar()}>Cancelar</button>
+          <button className="btn btn-primary btn-sm" disabled={!f.nombre.trim()} onClick={() => onGuardar(f)}>Guardar</button>
+        </div>
+      </div>
     </div>
   )
 }

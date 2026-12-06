@@ -464,7 +464,7 @@ const [modalDuplicar, setModalDuplicar] = useState(null)
       supabase.from('sesion_notas').select('*').eq('cliente_id', clienteSeleccionado).order('fecha'),
       supabase.from('competiciones').select('*').eq('cliente_id', clienteSeleccionado).order('fecha'),
       supabase.from('controles').select('*').eq('cliente_id', clienteSeleccionado).order('fecha'),
-      supabase.from('planificaciones').select('id, fecha_inicio').eq('cliente_id', clienteSeleccionado).order('fecha_inicio', { ascending: false }).limit(1).maybeSingle(),
+      supabase.from('planificaciones').select('id, fecha_inicio').eq('cliente_id', clienteSeleccionado).order('created_at', { ascending: true }).limit(1).maybeSingle(),
     ])
     setSesiones(ses || [])
     // Cargar feedbacks de las sesiones de este cliente
