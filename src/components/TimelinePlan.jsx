@@ -10,7 +10,7 @@ import { useState, useEffect, useMemo, useRef } from 'react'
 import { useSeleccionRecuadro, imagenDeBloque } from '../lib/seleccionRecuadro'
 import { TIPOS_COM, comentariosDeFeedback } from '../lib/comentariosFeedback'
 import { mostrarPopupSesion, ocultarPopupSesion, PopupSesionHost } from './PopupSesion'
-import { format, parseISO, addDays, addWeeks, startOfWeek, differenceInCalendarDays, isSameDay, isSameMonth, startOfMonth, endOfMonth, addMonths, eachDayOfInterval, startOfDay } from 'date-fns'
+import { format, parseISO, addDays, addWeeks, startOfWeek, differenceInCalendarDays, isSameDay, isSameMonth, startOfMonth, endOfMonth, addMonths, eachDayOfInterval, startOfDay, endOfYear } from 'date-fns'
 import { es } from 'date-fns/locale'
 import { textoPlano, tituloTexto } from './TextoEstructurado'
 import { supabase } from '../lib/supabase'
@@ -389,7 +389,14 @@ export default function TimelinePlan({
     return hecha && fReal !== String(s.fecha).slice(0, 10) ? { ...s, fecha: fReal, _prevista: String(s.fecha).slice(0, 10) } : s
   }), [sesionesProp])
   const planIni = useMemo(() => parseISO(planificacion.fecha_inicio), [planificacion.fecha_inicio])
-  const planFin = useMemo(() => parseISO(planificacion.fecha_fin), [planificacion.fecha_fin])
+  // El timeline llega siempre, como mínimo, a final de año (aunque la planificación acabe
+  // antes o no haya nada puesto), para poder añadir periodos, semanas, notas o sesiones
+  // en cualquier semana. En las últimas semanas del año llega a final del año siguiente.
+  const planFin = useMemo(() => {
+    const real = parseISO(planificacion.fecha_fin)
+    const finAnio = endOfYear(addDays(new Date(), 56))
+    return real > finAnio ? real : startOfDay(finAnio)
+  }, [planificacion.fecha_fin])
   const hoy = startOfDay(new Date())
 
   const [vision, setVision] = useState(() => { try { return localStorage.getItem('tlVision') || 'meso' } catch { return 'meso' } })
@@ -1121,14 +1128,39 @@ export default function TimelinePlan({
       { key: 'objetivo', label: 'Texto de la semana', valor: semVal(sem, 'objetivo') || '', ph: 'Título: explicación de la semana…', filas: 6 },
       { key: 'nota_cliente', label: 'Nota destacada (sale resaltada)', valor: semVal(sem, 'nota_cliente') || '', ph: 'Opcional', filas: 2 },
     ],
-    onGuardar: v => guardarSemana(sem, { objetivo: v.objetivo.trim() || null, nota_cliente: v.nota_cliente.trim() || null }),
+    onGuardar: v => guardarSemana(sem, { objetivo: v.objetivo.trim() || null, nota_cliente: v.nota_cliente.trim() || null }, l),
   })
   const editarSemanaInterna = (ev, l, sem) => abrirEdTexto(ev, {
     titulo: `Semana ${numSemana(l) || ''} · ${format(l, 'd MMM', { locale: es })} – ${format(addDays(l, 6), 'd MMM', { locale: es })}`, sub: '🔒 Nota interna (solo tú)',
     campos: [{ key: 'notas', valor: semVal(sem, 'notas') || '', ph: 'Nota interna de la semana…', filas: 5 }],
-    onGuardar: v => guardarSemana(sem, { notas: v.notas.trim() || null }),
+    onGuardar: v => guardarSemana(sem, { notas: v.notas.trim() || null }, l),
   })
-  async function guardarSemana(sem, campos) {
+  // Crea las filas de semana que falten, desde el inicio del plan hasta la semana `hasta`
+  // (planes sin semanas o semanas más allá del final del plan) y devuelve la de `hasta`.
+  async function crearSemanasHasta(hasta) {
+    const ini = lunes(planIni), filas = []
+    for (let d = ini, n = 1; d <= hasta; d = addDays(d, 7), n++) {
+      const key = k(d)
+      if (semanaPorLunes.has(key)) continue
+      const b = bloquesF.find(x => d >= x._ini && d <= x._fin)
+      filas.push({ planificacion_id: planificacion.id, fecha_inicio_semana: key, numero_cliente: n, numero: n, bloque_id: b?.id || null })
+    }
+    if (filas.length) {
+      const { error } = await supabase.from('semanas').upsert(filas, { onConflict: 'planificacion_id,fecha_inicio_semana', ignoreDuplicates: true })
+      if (error) { alert('No se pudo crear la semana: ' + error.message); return null }
+    }
+    const { data } = await supabase.from('semanas').select('*').eq('planificacion_id', planificacion.id).eq('fecha_inicio_semana', k(hasta)).maybeSingle()
+    return data
+  }
+  async function guardarSemana(sem, campos, l) {
+    if (!sem?.id && l) {
+      sem = await crearSemanasHasta(lunes(l))
+      if (!sem) return
+      const { error } = await supabase.from('semanas').update(campos).eq('id', sem.id)
+      if (error) alert('No se pudo guardar la semana: ' + error.message)
+      onRecargar?.()
+      return
+    }
     if (!sem?.id) return
     setSemEdit(x => ({ ...x, [sem.id]: { ...(x[sem.id] || {}), ...campos } }))
     const { error } = await supabase.from('semanas').update(campos).eq('id', sem.id)
@@ -1489,11 +1521,11 @@ export default function TimelinePlan({
                       ) : null}
                     </td>
                     <td style={{ padding: '0 4px', maxWidth: 240 }}>
-                      {sem?.id ? (() => { const t = semVal(sem, 'objetivo'); return (
+                      {(() => { const t = semVal(sem, 'objetivo'); return (
                         <div className="tl-inl" onClick={ev => editarSemanaCliente(ev, l, sem)} title={t ? 'Lo ve el cliente en su semana:\n\n' + textoPlano(t) + '\n\nClic para editar' : 'Clic para escribir el texto de la semana'}
                           style={{ cursor: 'text', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 230, color: t ? 'var(--text2)' : 'var(--text3)' }}>
                           {t ? textoPlano(t).replace(/\n/g, ' · ') : 'Texto para el cliente…'}
-                        </div>) })() : null}
+                        </div>) })()}
                     </td>
                     <td style={{ padding: '0 6px', minWidth: 220 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -1529,11 +1561,11 @@ export default function TimelinePlan({
             const tSem = cli ? [semVal(sem, 'objetivo'), semVal(sem, 'nota_cliente')].filter(Boolean).map(t => textoPlano(t)).join(' · ') : (semVal(sem, 'notas') ? textoPlano(semVal(sem, 'notas')) : '')
             return (
               <div key={k(l)} style={{ width: WS, background: GRUPOS.not.soft, borderRadius: 8, overflow: 'hidden' }}>
-                <div onClick={ev => sem?.id ? (cli ? editarSemanaCliente(ev, l, sem) : editarSemanaInterna(ev, l, sem)) : null} className="tl-cont"
-                  title={sem?.id ? (tSem ? `${cli ? 'Texto de la semana (lo ve el cliente)' : 'Nota interna de la semana'}\n\n${tSem}\n\nClic para editar` : 'Clic para escribir la ' + (cli ? 'explicación de la semana para el cliente' : 'nota interna de la semana')) : 'Esta semana no está en la planificación'}
-                  style={{ height: 26, margin: '1px 3px', padding: '0 8px', borderRadius: 6, display: 'flex', alignItems: 'center', gap: 6, cursor: sem?.id ? 'pointer' : 'default', background: tSem ? color + '12' : 'transparent', border: `1px ${tSem ? 'solid' : 'dashed'} ${color}${tSem ? '44' : '33'}` }}>
+                <div onClick={ev => cli ? editarSemanaCliente(ev, l, sem) : editarSemanaInterna(ev, l, sem)} className="tl-cont"
+                  title={tSem ? `${cli ? 'Texto de la semana (lo ve el cliente)' : 'Nota interna de la semana'}\n\n${tSem}\n\nClic para editar` : 'Clic para escribir la ' + (cli ? 'explicación de la semana para el cliente' : 'nota interna de la semana')}
+                  style={{ height: 26, margin: '1px 3px', padding: '0 8px', borderRadius: 6, display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', background: tSem ? color + '12' : 'transparent', border: `1px ${tSem ? 'solid' : 'dashed'} ${color}${tSem ? '44' : '33'}` }}>
                   <span style={{ fontSize: 9.5, fontWeight: 700, color, textTransform: 'uppercase', letterSpacing: '.04em', flexShrink: 0 }}>Semana</span>
-                  <span style={{ fontSize: 11, color: tSem ? 'var(--text2)' : 'var(--text3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{tSem || (sem?.id ? '+ Añadir' : '')}</span>
+                  <span style={{ fontSize: 11, color: tSem ? 'var(--text2)' : 'var(--text3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{tSem || '+ Añadir'}</span>
                 </div>
                 <div style={{ display: 'flex', height: altoDias }}>
                   {Array.from({ length: 7 }, (_, i) => addDays(l, i)).map((d, i) => {
