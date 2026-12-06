@@ -484,7 +484,8 @@ export default function TimelinePlan({
   const media = a => a && a.length ? a.reduce((x, y) => x + y, 0) / a.length : null
   const bienDia = (d, v) => media(bienPorDia.get(k(d))?.[v])
   // media móvil de 7 días: todos los registros del día y los 6 anteriores
-  const bienM7Dia = (d, v) => media(Array.from({ length: 7 }, (_, i) => bienPorDia.get(k(addDays(d, -i)))?.[v] || []).flat())
+  // (solo hasta hoy: en días futuros no hay media que mostrar)
+  const bienM7Dia = (d, v) => startOfDay(d) > startOfDay(new Date()) ? null : media(Array.from({ length: 7 }, (_, i) => bienPorDia.get(k(addDays(d, -i)))?.[v] || []).flat())
   const bienSemana = (l, v) => media(Array.from({ length: 7 }, (_, i) => bienPorDia.get(k(addDays(l, i)))?.[v] || []).flat())
   const listaTiposCom = Object.entries(TIPOS_COM).map(([v, x]) => [v, `${x.icono} ${x.label}`, x.color])
   async function guardarComManual(fecha, texto, etiqueta, fila) {
