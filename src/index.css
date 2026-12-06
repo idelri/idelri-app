@@ -397,3 +397,9 @@ tr:hover td { background: var(--bg); }
 .ses-editor img, .ses-editor video, .ses-editor iframe { max-width: 100%; }
 .ses-lateral .page-header { flex-wrap: wrap; row-gap: 8px; }
 .ses-lateral .btn-sm { padding-left: 6px; padding-right: 6px; }
+
+/* Agenda › Planificación semanal: el botón ⏸ solo aparece al pasar por la fila */
+.fila-plan-sem .btn-sin-plan { opacity: 0; transition: opacity .12s; }
+.fila-plan-sem:hover .btn-sin-plan, .btn-sin-plan:focus-visible, .fila-plan-sem .btn-sin-plan.on { opacity: 1; }
+.fila-plan-sem .btn-sin-plan:hover { background: var(--bg3, rgba(0,0,0,.06)); }
+@media (hover: none) { .fila-plan-sem .btn-sin-plan { opacity: 1; } }

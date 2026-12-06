@@ -38,6 +38,7 @@ export default function Agenda({ setPage, setSesionesContext, setClientePlanific
   const [bloquesMes, setBloquesMes]     = useState([])
   const [sesionesDia, setSesionesDia]   = useState([])
   const [bloquesDia2, setBloquesDia2]   = useState([])
+  const [verPausados, setVerPausados]   = useState(false)
   const [clienteData, setClienteData]   = useState({})   // { id: { sesiones, semanaRec } }
   const [loading, setLoading]           = useState(false)
   const [modalBloque, setModalBloque]   = useState(false)
@@ -272,6 +273,18 @@ export default function Agenda({ setPage, setSesionesContext, setClientePlanific
     if (updated) setClienteData(prev => ({ ...prev, [clienteId]: { ...prev[clienteId], semanaRec: updated } }))
   }
 
+  // Semana sin plan: el cliente sigue activo pero esta semana no hay nada que prepararle
+  async function toggleSinPlan(cData, clienteId) {
+    const sem = cData?.semanaRec
+    const updated = await upsertClienteSemana(clienteId, {
+      sin_plan: !sem?.sin_plan,
+      dias_disponibles: sem?.dias_disponibles || [],
+      estado_agenda: sem?.estado_agenda || 'sin_planificar',
+    })
+    if (updated) setClienteData(prev => ({ ...prev, [clienteId]: { ...prev[clienteId], semanaRec: updated } }))
+  }
+  const sinPlan = id => !!clienteData[id]?.semanaRec?.sin_plan
+
   async function abrirPopover(e, clienteNombre, clienteId, dia, diaStr, ses, cd) {
     const rect = e.currentTarget.getBoundingClientRect()
     const x = Math.min(rect.left, window.innerWidth - 300)
@@ -306,6 +319,7 @@ export default function Agenda({ setPage, setSesionesContext, setClientePlanific
     const alertas = []
 
     clientes.forEach(c => {
+      if (sinPlan(c.id)) return
       const cd = clienteData[c.id] || {}
       const { sesiones: cSes = [], semanaRec } = cd
       const diasDisp = semanaRec?.dias_disponibles || []
@@ -827,13 +841,14 @@ export default function Agenda({ setPage, setSesionesContext, setClientePlanific
   }
 
   // ── STATS SEMANA ────────────────────────────────────────────────────────
-  const statsSesiones = Object.values(clienteData).flatMap(cd =>
+  const statsSesiones = Object.values(clienteData).filter(cd => !cd.semanaRec?.sin_plan).flatMap(cd =>
     (cd.sesiones || []).filter(s => s.fecha && s.fecha >= semIni && s.fecha <= semFin)
   )
   const statsListas = statsSesiones.filter(s => s.lista && s.publicada !== false)
   const statsPreparacion = statsSesiones.filter(s => !s.lista && s.publicada !== false)
   let statsPendientes = 0
   clientes.forEach(c => {
+    if (sinPlan(c.id)) return
     const cd = clienteData[c.id] || {}
     const cSes = (cd.sesiones || []).filter(s => s.fecha)
     const diasDisp = cd.semanaRec?.dias_disponibles || []
@@ -849,6 +864,7 @@ export default function Agenda({ setPage, setSesionesContext, setClientePlanific
   const clientesVisibles = clientes.filter(c => {
     if (filtroGlobal.cliente && c.id !== filtroGlobal.cliente) return false
     if (!filtroGlobal.estado) return true
+    if (sinPlan(c.id)) return false
     const cd = clienteData[c.id] || {}
     const cSes = (cd.sesiones || []).filter(s => s.fecha && s.fecha >= semIni && s.fecha <= semFin)
     if (filtroGlobal.estado === 'lista') return cSes.some(s => s.lista && s.publicada !== false)
@@ -1188,13 +1204,17 @@ export default function Agenda({ setPage, setSesionesContext, setClientePlanific
                 </tr>
               </thead>
               <tbody>
-                {[...clientesVisibles].sort((a, b) => {
+                {(() => {
+                const ordenados = [...clientesVisibles].sort((a, b) => {
                   const cdA = clienteData[a.id] || {}
                   const cdB = clienteData[b.id] || {}
                   const dispA = (cdA.semanaRec?.dias_disponibles || []).length + (cdA.sesiones || []).filter(s => s.fecha).length
                   const dispB = (cdB.semanaRec?.dias_disponibles || []).length + (cdB.sesiones || []).filter(s => s.fecha).length
                   return (dispA > 0 ? 0 : 1) - (dispB > 0 ? 0 : 1)
-                }).map(c => {
+                })
+                const pausados = ordenados.filter(c => sinPlan(c.id))
+                const fila = c => {
+                  const pausado = sinPlan(c.id)
                   const cd = clienteData[c.id] || {}
                   const { sesiones: cSes = [], semanaRec } = cd
                   const diasDisp = semanaRec?.dias_disponibles || []
@@ -1227,11 +1247,16 @@ export default function Agenda({ setPage, setSesionesContext, setClientePlanific
                   const iniciales = c.nombre.split(' ').slice(0,2).map(p => p[0]).join('').toUpperCase()
 
                   return (
-                    <tr key={c.id} style={{ borderBottom: '1px solid var(--border)' }}>
+                    <tr key={c.id} className="fila-plan-sem" style={{ borderBottom: '1px solid var(--border)', opacity: pausado ? 0.5 : 1, background: pausado ? 'var(--bg2)' : undefined }}>
                       <td style={{ padding: '6px 12px', fontSize: 12, fontWeight: 500 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 7, textDecoration: pausado ? 'line-through' : 'none' }}>
                           <div style={{ width: 24, height: 24, borderRadius: '50%', background: avatarColor, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 9, fontWeight: 700, color: '#fff', flexShrink: 0 }}>{iniciales}</div>
-                          {c.nombre.split(' ')[0]}
+                          <span style={{ flex: 1, minWidth: 0 }}>{c.nombre.split(' ')[0]}</span>
+                          <button className={pausado ? "btn-sin-plan on" : "btn-sin-plan"} onClick={() => toggleSinPlan(cd, c.id)}
+                            title={pausado ? 'Volver a la lista de esta semana' : 'Esta semana no le toca nada: tachar y bajar al final'}
+                            style={{ border: 'none', background: 'transparent', cursor: 'pointer', fontSize: 11, padding: '1px 3px', borderRadius: 4, color: 'var(--text3)', lineHeight: 1, textDecoration: 'none' }}>
+                            {pausado ? '↩' : '⏸'}
+                          </button>
                         </div>
                       </td>
                       <td style={{ padding: '6px 4px' }}>
@@ -1301,7 +1326,24 @@ export default function Agenda({ setPage, setSesionesContext, setClientePlanific
                       </td>
                     </tr>
                   )
-                })}
+                }
+                return (<>
+                  {ordenados.filter(c => !sinPlan(c.id)).map(fila)}
+                  {pausados.length > 0 && (
+                    <tr>
+                      <td colSpan={3} style={{ padding: 0, borderBottom: verPausados ? '1px solid var(--border)' : 'none' }}>
+                        <button onClick={() => setVerPausados(v => !v)}
+                          style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 6, padding: '7px 12px', border: 'none', background: 'var(--bg2)', cursor: 'pointer', fontFamily: 'inherit', fontSize: 11, fontWeight: 600, color: 'var(--text3)', textAlign: 'left' }}>
+                          <span style={{ display: 'inline-block', transform: verPausados ? 'rotate(90deg)' : 'none', transition: 'transform .15s' }}>▸</span>
+                          ⏸ Sin plan esta semana ({pausados.length})
+                          {!verPausados && <span style={{ fontWeight: 400, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>· {pausados.map(c => c.nombre.split(' ')[0]).join(', ')}</span>}
+                        </button>
+                      </td>
+                    </tr>
+                  )}
+                  {verPausados && pausados.map(fila)}
+                </>)
+                })()}
               </tbody>
             </table>
           )}
