@@ -602,7 +602,7 @@ export default function Planificacion({ clientePlanificacion, setPage, setSesion
       case 'nota':
         return { texto: item?.texto || '', fecha: item?.fecha || format(new Date(), 'yyyy-MM-dd'), visibilidad: item?.visibilidad || 'entrenadora' }
       case 'sesion':
-        return { titulo: '', fecha: item?.fecha || '', tipo_sesion: 'programada', tipo_editor: 'fuerza', estado: 'pendiente', modalidad: 'autonoma', lugar: '', objetivo: '', notas_entrenador: '', duracion_min: '', con_feedback: true, icono: '', lista: false, publicada: true }
+        return { titulo: 'Sesión de entrenamiento', fecha: item?.fecha || '', tipo_sesion: 'programada', tipo_editor: 'fuerza', estado: 'pendiente', modalidad: 'autonoma', lugar: '', objetivo: '', notas_entrenador: '', duracion_min: '', con_feedback: true, icono: '', lista: false, publicada: true }
       default:
         return {}
     }
@@ -1400,7 +1400,7 @@ export default function Planificacion({ clientePlanificacion, setPage, setSesion
             </div>
             <div className="form-group">
               <label className="form-label">Título *</label>
-              <input className="form-input" value={formData.titulo || ''} onChange={e => fd('titulo', e.target.value)} placeholder="Ej: Sesión 5 - Fuerza general" autoFocus />
+              <input className="form-input" value={formData.titulo || ''} onChange={e => fd('titulo', e.target.value)} placeholder="Sesión de entrenamiento" autoFocus onFocus={e => e.target.select()} onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && !saving) { e.preventDefault(); guardarModal() } }} />
             </div>
             <div className="form-group">
               <label className="form-label">Fecha *</label>
