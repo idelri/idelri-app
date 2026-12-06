@@ -108,7 +108,7 @@ export default function PlanPortal({ T, isDesktop, plan, bloques, semanas, compe
             <div style={{ ...mono }}>{objetivo ? 'Hacia' : 'Tu plan'}</div>
             <div style={{ fontSize: isDesktop ? 18 : 16, fontWeight: 700, marginTop: 3, lineHeight: 1.25 }}>{objetivo ? objetivo.nombre : plan?.nombre}</div>
             <div style={{ fontSize: 12, color: T.ink2, marginTop: 3 }}>
-              {objetivo ? format(fechaObjetivo, "EEEE d 'de' MMMM", { locale: es }) : plan?.nombre ? `Termina el ${format(finPlan, "d 'de' MMMM", { locale: es })}` : ''}
+              {objetivo ? format(fechaObjetivo, "EEEE d 'de' MMMM", { locale: es }) : ''}
               {objetivo?.objetivo ? ` · ${objetivo.objetivo}` : ''}
             </div>
           </div>
