@@ -28,6 +28,13 @@ const TIPO_CONFIG = {
 
 export default function Agenda({ setPage, setSesionesContext, setClientePlanificacion, setPlanificacionFechaInicial }) {
   const [vista, setVista]               = useState('semana')
+  // Ancho de pantalla: decide cómo se colocan calendario, planificación semanal y seguimiento
+  const [anchoPantalla, setAnchoPantalla] = useState(() => (typeof window !== 'undefined' ? window.innerWidth : 1600))
+  useEffect(() => {
+    const f = () => setAnchoPantalla(window.innerWidth)
+    window.addEventListener('resize', f)
+    return () => window.removeEventListener('resize', f)
+  }, [])
   const [semana, setSemana]             = useState(() => startOfWeek(new Date(), { weekStartsOn: 1 }))
   const [mesNav, setMesNav]             = useState(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1) })
   const [diaNav, setDiaNav]             = useState(() => new Date())
@@ -1033,11 +1040,15 @@ export default function Agenda({ setPage, setSesionesContext, setClientePlanific
       {/* ── TRES COLUMNAS PRINCIPALES ── */}
       <div style={{
         display: 'grid',
-        gridTemplateColumns: 'minmax(0,1.5fr) minmax(0,1.1fr) minmax(0,1.1fr)',
-        gridTemplateRows: 'auto 1fr',
-        gridTemplateAreas: '"calendario planificacion seguimiento" "tareas tareas seguimiento"',
-        gap: 0,
-        minWidth: 0
+        minWidth: 0,
+        ...(anchoPantalla >= 1400
+          // pantalla grande: las tres columnas
+          ? { gridTemplateColumns: 'minmax(0,1.5fr) minmax(0,1.1fr) minmax(0,1.1fr)', gridTemplateAreas: '"calendario planificacion seguimiento"', gap: 0 }
+          : anchoPantalla >= 900
+          // iPad horizontal / portátil pequeño: calendario arriba; debajo, semana y seguimiento
+          ? { gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr)', gridTemplateAreas: '"calendario calendario" "planificacion seguimiento"', gap: 16 }
+          // móvil / iPad vertical: una columna
+          : { gridTemplateColumns: 'minmax(0,1fr)', gridTemplateAreas: '"planificacion" "seguimiento" "calendario"', gap: 16 }),
       }}>
 
         {/* ── CALENDARIO ── */}
@@ -1048,117 +1059,6 @@ export default function Agenda({ setPage, setSesionesContext, setClientePlanific
             : vista === 'dia' ? renderCalendarioDia()
             : renderCalendarioSemana()
           }
-        </div>
-
-        {/* ── PANEL TAREAS ── */}
-        <div style={{ gridArea: 'tareas' }}>
-          {(() => {
-            const tareasFiltradas = tareas.filter(t => {
-              if (filtroTarea.cliente) {
-                const ids = t.cliente_ids?.length ? t.cliente_ids : (t.cliente_id ? [t.cliente_id] : [])
-                if (!ids.includes(filtroTarea.cliente)) return false
-              }
-              if (filtroTarea.categoria && t.categoria !== filtroTarea.categoria) return false
-              return true
-            })
-            const grupos = agruparTareas(tareasFiltradas)
-            const clienteMap = Object.fromEntries(clientes.map(c => [c.id, c.nombre]))
-
-            function FechaBadge({ fecha }) {
-              if (!fecha) return null
-              const hoyStr = fKey(new Date())
-              const mañanaStr = fKey(addDays(new Date(), 1))
-              const finSemStr = fKey(addDays(startOfWeek(new Date(), { weekStartsOn: 1 }), 6))
-              let label, color
-              if (fecha < hoyStr) { label = 'Vencida'; color = '#ef4444' }
-              else if (fecha === hoyStr) { label = 'Hoy'; color = '#ef9f27' }
-              else if (fecha === mañanaStr) { label = 'Mañana'; color = '#ef9f27' }
-              else if (fecha <= finSemStr) { label = format(new Date(fecha + 'T12:00:00'), "EEEE", { locale: es }); color = '#639922' }
-              else { label = format(new Date(fecha + 'T12:00:00'), "d MMM", { locale: es }); color = 'var(--text3)' }
-              return <span style={{ fontSize: 10, color }}>{label}</span>
-            }
-
-            function TareaRow({ t }) {
-              const ids = t.cliente_ids?.length ? t.cliente_ids : (t.cliente_id ? [t.cliente_id] : [])
-              const nombres = ids.map(id => (clienteMap[id] || '').split(' ')[0]).filter(Boolean)
-              const cat = CATS.find(c => c.value === t.categoria)?.label || t.categoria
-              const prio = t.prioridad === 'alta' ? '🔴' : t.prioridad === 'baja' ? '⚪' : null
-              return (
-                <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, padding: '10px 16px', borderBottom: '1px solid var(--border)', cursor: 'pointer' }}
-                  onClick={() => abrirEditarTarea(t)}>
-                  <div onClick={e => { e.stopPropagation(); completarTarea(t.id) }}
-                    style={{ width: 16, height: 16, borderRadius: 4, border: '1.5px solid var(--border)', flexShrink: 0, marginTop: 2, cursor: 'pointer',
-                      display: 'flex', alignItems: 'center', justifyContent: 'center' }} />
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--text1)', display: 'flex', alignItems: 'center', gap: 6 }}>
-                      {prio && <span style={{ fontSize: 10 }}>{prio}</span>}
-                      {t.titulo}
-                    </div>
-                    <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 2, display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
-                      {nombres.length > 0 && nombres.map(n => (
-                        <span key={n} style={{ fontWeight: 600, color: 'var(--accent)', background: 'rgba(120,155,138,0.12)', borderRadius: 10, padding: '1px 6px', fontSize: 10 }}>{n}</span>
-                      ))}
-                      {nombres.length > 0 && <span>·</span>}
-                      <span>{cat}</span>
-                      {t.fecha_limite && <span>·</span>}
-                      <FechaBadge fecha={t.fecha_limite} />
-                    </div>
-                  </div>
-                </div>
-              )
-            }
-
-            function GrupoTareas({ titulo, lista, accentColor }) {
-              if (!lista.length) return null
-              return (
-                <div>
-                  <div style={{ padding: '8px 16px 4px', fontSize: 10, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: accentColor || 'var(--text3)', background: 'var(--bg2)' }}>
-                    {titulo} <span style={{ fontWeight: 400, opacity: 0.7 }}>({lista.length})</span>
-                  </div>
-                  {lista.map(t => <TareaRow key={t.id} t={t} />)}
-                </div>
-              )
-            }
-
-            return (
-              <div style={{ background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 12, overflow: 'hidden' }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 14px', borderBottom: '1px solid var(--border)', background: 'var(--bg2)' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text2)', display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
-                      Tareas pendientes
-                    </span>
-                    {tareasFiltradas.length > 0 && (
-                      <span style={{ fontSize: 10, background: 'var(--bg)', color: 'var(--text3)', borderRadius: 20, padding: '2px 7px' }}>{tareasFiltradas.length}</span>
-                    )}
-                  </div>
-                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                    <select value={filtroTarea.cliente} onChange={e => setFiltroTarea(f => ({ ...f, cliente: e.target.value }))}
-                      style={{ fontSize: 11, border: '1px solid var(--border)', borderRadius: 6, padding: '3px 6px', background: 'var(--bg)', color: 'var(--text2)' }}>
-                      <option value="">Todos los clientes</option>
-                      {clientes.map(c => <option key={c.id} value={c.id}>{c.nombre.split(' ')[0]}</option>)}
-                    </select>
-                    <select value={filtroTarea.categoria} onChange={e => setFiltroTarea(f => ({ ...f, categoria: e.target.value }))}
-                      style={{ fontSize: 11, border: '1px solid var(--border)', borderRadius: 6, padding: '3px 6px', background: 'var(--bg)', color: 'var(--text2)' }}>
-                      <option value="">Todas las categorías</option>
-                      {CATS.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
-                    </select>
-                    <button className="btn btn-primary btn-sm" onClick={() => abrirNuevaTarea()} style={{ fontSize: 11, padding: '4px 10px' }}>+ Nueva</button>
-                  </div>
-                </div>
-                {tareasFiltradas.length === 0 ? (
-                  <div style={{ padding: '20px 16px', textAlign: 'center', color: 'var(--text3)', fontSize: 12 }}>No hay tareas pendientes 🎉</div>
-                ) : (
-                  <>
-                    <GrupoTareas titulo="Hoy / Vencidas" lista={grupos.hoy} accentColor="#ef4444" />
-                    <GrupoTareas titulo="Esta semana" lista={grupos.semana} accentColor="#ef9f27" />
-                    <GrupoTareas titulo="Más adelante" lista={grupos.adelante} accentColor="var(--text3)" />
-                    <GrupoTareas titulo="Sin fecha" lista={grupos.sinFecha} accentColor="var(--text3)" />
-                  </>
-                )}
-              </div>
-            )
-          })()}
         </div>
 
         {/* ── PLANIFICACIÓN SEMANAL ── */}
@@ -1189,7 +1089,8 @@ export default function Agenda({ setPage, setSesionesContext, setClientePlanific
           {clientes.length === 0 ? (
             <div style={{ padding: 20, textAlign: 'center', fontSize: 12, color: 'var(--text3)' }}>No hay clientes</div>
           ) : (
-            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+            <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+            <table style={{ width: '100%', minWidth: 360, borderCollapse: 'collapse' }}>
               <thead>
                 <tr style={{ background: 'var(--bg2)' }}>
                   <th style={{ textAlign: 'left', padding: '6px 12px', fontSize: 10, fontWeight: 600, letterSpacing: '0.05em', textTransform: 'uppercase', color: 'var(--text3)', borderBottom: '1px solid var(--border)' }}>Cliente</th>
@@ -1346,6 +1247,7 @@ export default function Agenda({ setPage, setSesionesContext, setClientePlanific
                 })()}
               </tbody>
             </table>
+            </div>
           )}
         </div>
 
@@ -1447,7 +1349,9 @@ export default function Agenda({ setPage, setSesionesContext, setClientePlanific
           }
 
           return (
-            <div style={{ gridArea:'seguimiento',borderLeft:'1px solid var(--border)',background:'var(--card)',display:'flex',flexDirection:'column',alignSelf:'stretch',position:'sticky',top:0,height:'100vh',overflowY:'auto' }}>
+            <div style={anchoPantalla >= 1400
+              ? { gridArea:'seguimiento',borderLeft:'1px solid var(--border)',background:'var(--card)',display:'flex',flexDirection:'column',alignSelf:'stretch',position:'sticky',top:0,height:'100vh',overflowY:'auto' }
+              : { gridArea:'seguimiento',border:'1px solid var(--border)',borderRadius:12,overflow:'hidden',background:'var(--card)',display:'flex',flexDirection:'column',alignSelf:'start',minWidth:0 }}>
               {/* Header */}
               <div style={{ padding:'14px 12px 0',borderBottom:'1px solid #bbf7d0',paddingBottom:10,background:'#f0fdf4' }}>
                 <div style={{ display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:10 }}>
