@@ -15,6 +15,7 @@ import ClientePortal from './pages/ClientePortal'
 import CuestionarioInicial from './pages/CuestionarioInicial'
 import RestablecerContrasena from './pages/RestablecerContrasena'
 import StravaCallback from './pages/StravaCallback'
+import AsistenteFlotante from './components/AsistenteFlotante'
 import './index.css'
 
 const NAV = [
@@ -70,6 +71,8 @@ export default function App() {
     setA(v); try { localStorage.setItem(clave, String(v)) } catch {}
   }
   const [recargarPlan, setRecargarPlan] = useState(0)
+  // Al crear o cambiar datos desde el asistente, se vuelven a montar las páginas para recargar
+  const [versionDatos, setVersionDatos] = useState(0)
   const [planificacionFechaInicial, setPlanificacionFechaInicial] = useState(null)
   const [authLoading, setAuthLoading] = useState(true)
   const [publicSesionToken, setPublicSesionToken] = useState(null)
@@ -195,7 +198,7 @@ export default function App() {
           </button>
         </div>
       </aside>
-      <main className="main" style={{ marginLeft: sidebarOpen ? 220 : 0, transition: 'margin-left 0.22s ease' }}>
+      <main key={versionDatos} className="main" style={{ marginLeft: sidebarOpen ? 220 : 0, transition: 'margin-left 0.22s ease' }}>
         {page === 'dashboard'      && <Dashboard setPage={setPage} setClientePlanificacion={setClientePlanificacion} clientePlanificacion={clientePlanificacion} />}
         {page === 'clientes' && !clienteFichaId && <Clientes setPage={setPage} setClientePlanificacion={setClientePlanificacion} clientePlanificacion={clientePlanificacion} onAbrirFicha={setClienteFichaId} />}
         {page === 'clientes' && clienteFichaId && <ClienteFicha clienteId={clienteFichaId} onVolver={() => setClienteFichaId(null)} setPage={setPage} setClientePlanificacion={setClientePlanificacion} />}
@@ -228,6 +231,16 @@ export default function App() {
         {page === 'biblioteca'     && <Biblioteca setPage={setPage} setSesionesContext={setSesionesContext} />}
         {page === 'agenda'         && <Agenda setPage={setPage} setSesionesContext={setSesionesContext} setClientePlanificacion={setClientePlanificacion} setPlanificacionFechaInicial={setPlanificacionFechaInicial} />}
       </main>
+      <AsistenteFlotante onCambios={() => { setVersionDatos(v => v + 1); setRecargarPlan(r => r + 1) }} contexto={{
+        pagina: page,
+        cliente_id: (page === 'clientes' ? clienteFichaId
+          : page === 'sesiones' ? (sesionesContext.clienteId || clientePlanificacion)
+          : page === 'planificacion' ? (laterales[0]?.clienteId || clientePlanificacion)
+          : null) || null,
+        sesion_abierta_id: (page === 'sesiones' ? sesionesContext.sesionId
+          : page === 'planificacion' ? laterales.map(l => l.sesionId).filter(Boolean).join(',')
+          : null) || null,
+      }} />
     </div>
   )
 }
