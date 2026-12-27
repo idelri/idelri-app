@@ -5,7 +5,7 @@ import { supabase } from '../lib/supabase'
 // puede abrir desde cualquier pantalla de la entrenadora y la conversación se
 // mantiene al cambiar de página (se guarda también en sessionStorage).
 
-const CLAVE = 'asistente_chat_v1'
+const CLAVE = 'asistente_chat_v2'
 const NOMBRES_PAGINA = {
   agenda: 'Mi espacio', clientes: 'Clientes', planificacion: 'Planificación',
   sesiones: 'Editor de sesiones', biblioteca: 'Biblioteca', dashboard: 'Dashboard',
@@ -13,12 +13,12 @@ const NOMBRES_PAGINA = {
 const SUGERENCIAS = [
   'Resúmeme cómo fue la última semana de esta clienta',
   '¿Qué peso usó la última vez en el búlgaro?',
-  '¿Qué molestias ha anotado este mes?',
+  'Ponle una sesión presencial el miércoles a las 10',
 ]
 
 const leer = () => { try { return JSON.parse(sessionStorage.getItem(CLAVE)) || [] } catch { return [] } }
 
-export default function AsistenteFlotante({ contexto }) {
+export default function AsistenteFlotante({ contexto, onCambios }) {
   const [abierto, setAbierto] = useState(false)
   const [mensajes, setMensajes] = useState(leer)
   const [texto, setTexto] = useState('')
@@ -27,6 +27,7 @@ export default function AsistenteFlotante({ contexto }) {
   const finRef = useRef(null)
   const inputRef = useRef(null)
   const [nombreCliente, setNombreCliente] = useState(null)
+  const [hayCambios, setHayCambios] = useState(false)
 
   useEffect(() => { try { sessionStorage.setItem(CLAVE, JSON.stringify(mensajes)) } catch {} }, [mensajes])
   useEffect(() => { if (abierto) finRef.current?.scrollIntoView({ block: 'end' }) }, [mensajes, cargando, abierto])
@@ -67,11 +68,32 @@ export default function AsistenteFlotante({ contexto }) {
         throw new Error(detalle)
       }
       if (data?.error) throw new Error(data.error)
-      setMensajes(m => [...m, { role: 'assistant', content: data?.respuesta || '(sin respuesta)' }])
+      setMensajes(m => [...m, {
+        role: 'assistant', content: data?.respuesta || '(sin respuesta)',
+        pendientes: (data?.pendientes || []).map(p => ({ ...p, estado: 'pendiente' })),
+      }])
+      if (data?.cambios) setHayCambios(true)
     } catch (e) {
       setError(e.message || 'No se ha podido contactar con el asistente.')
     } finally {
       setCargando(false)
+    }
+  }
+
+  async function resolverPendiente(iMsg, iPend, confirmar) {
+    const p = mensajes[iMsg]?.pendientes?.[iPend]
+    if (!p || p.estado !== 'pendiente') return
+    const marcar = estado => setMensajes(ms => ms.map((m, i) => i !== iMsg ? m : {
+      ...m, pendientes: m.pendientes.map((x, j) => j === iPend ? { ...x, estado } : x),
+    }))
+    if (!confirmar) { marcar('cancelado'); return }
+    marcar('enviando')
+    try {
+      const { data, error: err } = await supabase.functions.invoke('asistente', { body: { confirmar: { tipo: p.tipo, sesion_id: p.sesion_id } } })
+      if (err || data?.error) throw new Error(data?.error || err.message)
+      marcar('hecho'); setHayCambios(true)
+    } catch (e) {
+      marcar('pendiente'); setError(`No se ha podido borrar: ${e.message}`)
     }
   }
 
@@ -125,7 +147,7 @@ export default function AsistenteFlotante({ contexto }) {
             {mensajes.length === 0 && !cargando && (
               <div style={{ color: 'var(--text2)', fontSize: 13, lineHeight: 1.5 }}>
                 <p style={{ margin: '0 0 10px' }}>Pregúntame lo que quieras sobre tus clientes: sesiones, feedback, pesos, molestias o planificación.</p>
-                <p style={{ margin: '0 0 12px', fontSize: 12, color: 'var(--text3)' }}>De momento solo consulto; todavía no creo ni cambio sesiones.</p>
+                <p style={{ margin: '0 0 12px', fontSize: 12, color: 'var(--text3)' }}>También puedo crear, mover o marcar sesiones y añadir notas. Las sesiones nuevas se crean ocultas; para borrar te pediré confirmación.</p>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   {SUGERENCIAS.map(s => (
                     <button key={s} onClick={() => enviar(s)}
@@ -145,8 +167,28 @@ export default function AsistenteFlotante({ contexto }) {
                 borderRadius: 12, padding: '8px 11px', fontSize: 13.5, lineHeight: 1.5,
               }}>
                 {m.role === 'user' ? <span style={{ whiteSpace: 'pre-wrap' }}>{m.content}</span> : <TextoRespuesta texto={m.content} />}
+                {(m.pendientes || []).map((p, j) => (
+                  <div key={j} style={{ marginTop: 8, padding: '8px 10px', borderRadius: 8, background: '#fef3f2', border: '1px solid #fecdca', fontSize: 12.5 }}>
+                    <div style={{ marginBottom: p.estado === 'pendiente' ? 6 : 0, color: '#7a271a' }}>{p.descripcion}</div>
+                    {p.estado === 'pendiente' && (
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button onClick={() => resolverPendiente(i, j, true)} style={{ ...botonPeq, background: '#d92d20', color: 'white', border: 'none' }}>Confirmar borrado</button>
+                        <button onClick={() => resolverPendiente(i, j, false)} style={botonPeq}>Cancelar</button>
+                      </div>
+                    )}
+                    {p.estado === 'enviando' && <span style={{ color: 'var(--text3)' }}>Borrando…</span>}
+                    {p.estado === 'hecho' && <span style={{ color: '#067647', fontWeight: 600 }}>✓ Borrada</span>}
+                    {p.estado === 'cancelado' && <span style={{ color: 'var(--text3)' }}>Cancelado, no se ha borrado nada</span>}
+                  </div>
+                ))}
               </div>
             ))}
+            {hayCambios && !cargando && (
+              <button onClick={() => { setHayCambios(false); onCambios?.() }}
+                style={{ alignSelf: 'center', fontSize: 12, padding: '6px 12px', borderRadius: 20, border: '1px solid var(--accent)', background: 'var(--accent-light)', color: 'var(--accent-text)', cursor: 'pointer', fontFamily: 'inherit' }}>
+                ↻ Actualizar la pantalla para ver los cambios
+              </button>
+            )}
             {cargando && (
               <div style={{ alignSelf: 'flex-start', fontSize: 13, color: 'var(--text3)', padding: '6px 2px' }}>Mirando los datos…</div>
             )}
@@ -176,6 +218,11 @@ export default function AsistenteFlotante({ contexto }) {
       )}
     </>
   )
+}
+
+const botonPeq = {
+  fontSize: 12, padding: '4px 10px', borderRadius: 6, border: '1px solid var(--border)',
+  background: 'var(--surface)', color: 'var(--text)', cursor: 'pointer', fontFamily: 'inherit',
 }
 
 const botonCabecera = {
