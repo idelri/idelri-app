@@ -15,6 +15,7 @@ import ClientePortal from './pages/ClientePortal'
 import CuestionarioInicial from './pages/CuestionarioInicial'
 import RestablecerContrasena from './pages/RestablecerContrasena'
 import StravaCallback from './pages/StravaCallback'
+import AsistenteFlotante from './components/AsistenteFlotante'
 import './index.css'
 
 const NAV = [
@@ -228,6 +229,16 @@ export default function App() {
         {page === 'biblioteca'     && <Biblioteca setPage={setPage} setSesionesContext={setSesionesContext} />}
         {page === 'agenda'         && <Agenda setPage={setPage} setSesionesContext={setSesionesContext} setClientePlanificacion={setClientePlanificacion} setPlanificacionFechaInicial={setPlanificacionFechaInicial} />}
       </main>
+      <AsistenteFlotante contexto={{
+        pagina: page,
+        cliente_id: (page === 'clientes' ? clienteFichaId
+          : page === 'sesiones' ? (sesionesContext.clienteId || clientePlanificacion)
+          : page === 'planificacion' ? (laterales[0]?.clienteId || clientePlanificacion)
+          : null) || null,
+        sesion_abierta_id: (page === 'sesiones' ? sesionesContext.sesionId
+          : page === 'planificacion' ? laterales.map(l => l.sesionId).filter(Boolean).join(',')
+          : null) || null,
+      }} />
     </div>
   )
 }
